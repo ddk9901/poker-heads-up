@@ -1,6 +1,7 @@
 import type { Card } from "./cards";
 import { estimateEquity } from "./eval";
 import type { Game, Legal, PlayerAction } from "./game";
+import { PUSH_FOLD_MAX_BB, shouldCallPush, shouldPush } from "./pushfold";
 
 const CHEN: Record<number, number> = {
   14: 10,
@@ -59,6 +60,16 @@ function preflop(game: Game, legal: Legal, a: Card, b: Card): PlayerAction {
   const stack = game.seats[1].stack + game.seats[1].bet;
   const facingRaise = game.currentBet > game.bb;
   const toCall = legal.call;
+  const effectiveBb = Math.min(stack, game.seats[0].stack + game.seats[0].bet) / game.bb;
+
+  if (inPosition && !facingRaise && effectiveBb <= PUSH_FOLD_MAX_BB) {
+    if (!shouldPush(a, b, effectiveBb)) return legal.fold ? { kind: "fold" } : fallback(legal);
+    return raiseTo(legal, stack);
+  }
+  const facingAllIn = game.seats[0].allIn || toCall >= game.seats[1].stack;
+  if (!inPosition && facingRaise && facingAllIn && game.seats[1].bet <= game.bb) {
+    return { kind: shouldCallPush(a, b, effectiveBb) ? "call" : "fold" };
+  }
 
   if (!facingRaise) {
     const open = score >= 6 || (score >= 2 && Math.random() < 0.82) || Math.random() < 0.22;

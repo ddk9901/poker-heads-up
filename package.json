@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "generate:pushfold": "node scripts/generate-pushfold.mjs"
   },
   "devDependencies": {
     "typescript": "~5.6.3",
