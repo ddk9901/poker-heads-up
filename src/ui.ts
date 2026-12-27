@@ -4,6 +4,9 @@ import { chartHtml, handAt, plotHtml } from "./chart";
 import { cpuAction } from "./cpu";
 import { rankBest } from "./eval";
 import { Game, type PlayerAction, type SeatIndex } from "./game";
+import { clearTendencies, loadProfile, saveAdapt, saveObservation } from "./profile";
+import { addTendencies, emptyTendencies, NO_READS, observe, readsFrom } from "./tendencies";
+import { tendenciesHtml } from "./tendencies-panel";
 
 const STREET: Record<string, string> = {
   preflop: "プリフロップ",
@@ -31,6 +34,17 @@ export function mount(root: Element): void {
   /** Hand pointed at in the stack chart. */
   let chartHover: number | null = null;
   let chartTableOpen = false;
+  let tendencies = emptyTendencies();
+  let adapt = true;
+  let tendenciesOpen = false;
+  /** False once the browser refuses to store the record; play continues from memory. */
+  let profileSaved = true;
+  const persist = (work: Promise<void>) => {
+    work.catch(() => {
+      profileSaved = false;
+      render();
+    });
+  };
   let busy = false;
   let thinking = false;
   let sliderValue = 4;
@@ -103,6 +117,7 @@ export function mount(root: Element): void {
             <p>先にスタックが 0 になった方が負けです。チップの合計は ${chipText(game.startChips * 2)}。</p>
           </div>
           ${chartHtml(game.history, chartHover, chartTableOpen)}
+          ${tendenciesHtml(tendencies, adapt, profileSaved, tendenciesOpen)}
           <div class="log-head">
             <h2>アクション</h2>
             <button type="button" id="resign" ${game.phase === "idle" ? "disabled" : ""}>最初から</button>
@@ -170,6 +185,18 @@ export function mount(root: Element): void {
       render();
       document.querySelector<HTMLElement>("#level-minutes")?.focus();
     });
+    document.querySelector("#adapt")?.addEventListener("change", (event) => {
+      adapt = (event.target as HTMLInputElement).checked;
+      persist(saveAdapt(adapt));
+      render();
+      document.querySelector<HTMLElement>("#adapt")?.focus();
+    });
+    document.querySelector("#clear-tendencies")?.addEventListener("click", () => {
+      if (!window.confirm("これまでのプレイ傾向の記録をすべて消しますか？元に戻せません。")) return;
+      tendencies = emptyTendencies();
+      persist(clearTendencies());
+      render();
+    });
     document.querySelector("#resign")?.addEventListener("click", () => {
       if (game.phase === "idle") return;
       if (game.phase !== "match_over" && !window.confirm("この対戦を捨てて最初から始めますか？")) return;
@@ -204,7 +231,10 @@ export function mount(root: Element): void {
 
   const act = async (action: PlayerAction) => {
     if (busy || game.phase !== "betting" || game.toAct !== 0) return;
+    const seen = observe(game, action);
     game.act(0, action);
+    tendencies = addTendencies(tendencies, seen);
+    persist(saveObservation(seen));
     await advance();
   };
 
@@ -247,7 +277,7 @@ export function mount(root: Element): void {
         render();
         await sleep(520);
         if (id !== matchId) return;
-        game.act(1, cpuAction(game));
+        game.act(1, cpuAction(game, adapt ? readsFrom(tendencies) : NO_READS));
         thinking = false;
         continue;
       }
@@ -289,14 +319,16 @@ export function mount(root: Element): void {
     "toggle",
     (event) => {
       const target = event.target;
-      if (target instanceof HTMLDetailsElement && target.isConnected) chartTableOpen = target.open;
+      if (!(target instanceof HTMLDetailsElement) || !target.isConnected) return;
+      if (target.id === "chart-table") chartTableOpen = target.open;
+      if (target.id === "tendencies") tendenciesOpen = target.open;
     },
     true,
   );
 
   document.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.target instanceof HTMLInputElement && event.target.type !== "range") return;
+    if (event.target instanceof HTMLInputElement && !["range", "checkbox"].includes(event.target.type)) return;
     if (busy || game.phase !== "betting" || game.toAct !== 0) return;
     const key = event.key.toLowerCase();
     if (key === "f") {
@@ -334,6 +366,18 @@ export function mount(root: Element): void {
   }, 250);
 
   render();
+  loadProfile().then(
+    (profile) => {
+      // Anything played while loading is already counted in memory.
+      tendencies = addTendencies(profile.tendencies, tendencies);
+      adapt = profile.adapt;
+      render();
+    },
+    () => {
+      profileSaved = false;
+      render();
+    },
+  );
 }
 
 function blindText(level: number): string {

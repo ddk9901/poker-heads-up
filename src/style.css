@@ -330,12 +330,17 @@ aside {
   pointer-events: none;
 }
 .chart-tip strong { color: var(--ink); }
-.chart summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+.chart summary, .tendencies summary { color: var(--muted); font-size: 12px; cursor: pointer; }
 .chart-rows { max-height: 160px; margin-top: 6px; overflow: auto; }
-.chart table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
-.chart th, .chart td { padding: 3px 4px; border-bottom: 1px solid #2c221c; text-align: right; font-weight: 400; }
-.chart th:first-child { text-align: left; }
-.chart thead th { color: var(--muted); }
+.chart table, .tendencies table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.chart th, .chart td, .tendencies th, .tendencies td { padding: 3px 4px; border-bottom: 1px solid #2c221c; text-align: right; font-weight: 400; }
+.chart th:first-child, .tendencies th:first-child { text-align: left; }
+.chart thead th, .tendencies thead th { color: var(--muted); }
+.tendencies { max-width: 480px; }
+.tendencies p { margin: 8px 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.tendency-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
+.tendency-actions input { accent-color: var(--gold); vertical-align: middle; }
+.tendency-actions button { padding: 6px 10px; }
 
 .log-head { display: flex; justify-content: space-between; align-items: center; }
 .log-head h2 { margin: 0; font-size: 14px; }
