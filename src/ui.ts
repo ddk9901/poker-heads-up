@@ -4,6 +4,9 @@ import { chartHtml, handAt, plotHtml } from "./chart";
 import { cpuAction } from "./cpu";
 import { rankBest } from "./eval";
 import { Game, type PlayerAction, type SeatIndex } from "./game";
+import { createHistoryDialog } from "./history-dialog";
+import { matchResult, recordHand } from "./match-record";
+import { saveHand } from "./match-store";
 import { clearTendencies, loadProfile, saveAdapt, saveObservation } from "./profile";
 import { addTendencies, emptyTendencies, NO_READS, observe, readsFrom } from "./tendencies";
 import { tendenciesHtml } from "./tendencies-panel";
@@ -28,12 +31,15 @@ export function mount(root: Element): void {
   const game = new Game();
   let stackBb = DEFAULT_STACK_BB;
   let levelMinutes = DEFAULT_LEVEL_MINUTES;
-  /** Play time of this match; drives the blind level. Stops while the tab is hidden. */
+  /** Play time of this match; drives the blind level. Stops while the tab is hidden or the history is open. */
   let elapsedMs = 0;
   game.startMatch(stackBb);
   /** Hand pointed at in the stack chart. */
   let chartHover: number | null = null;
   let chartTableOpen = false;
+  /** Identity of the current match in the history. */
+  let match = { id: "", startedAt: 0 };
+  let recordedHand = 0;
   let tendencies = emptyTendencies();
   let adapt = true;
   let tendenciesOpen = false;
@@ -56,6 +62,8 @@ export function mount(root: Element): void {
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   const matchLive = () => game.phase === "betting" || game.phase === "between" || game.phase === "hand_over";
+
+  const history = createHistoryDialog(() => (matchLive() ? match.id : null));
 
   const render = () => {
     const heroTurn = !busy && game.phase === "betting" && game.toAct === 0;
@@ -85,6 +93,7 @@ export function mount(root: Element): void {
             <button type="submit" class="primary" ${locked}>
               ${game.phase === "match_over" ? "新しい対戦" : "対戦開始"}
             </button>
+            <button type="button" id="open-history">対戦履歴</button>
           </form>
         </header>
         <main>
@@ -185,6 +194,7 @@ export function mount(root: Element): void {
       render();
       document.querySelector<HTMLElement>("#level-minutes")?.focus();
     });
+    document.querySelector("#open-history")?.addEventListener("click", history.open);
     document.querySelector("#adapt")?.addEventListener("change", (event) => {
       adapt = (event.target as HTMLInputElement).checked;
       persist(saveAdapt(adapt));
@@ -248,6 +258,8 @@ export function mount(root: Element): void {
     matchId += 1;
     thinking = false;
     elapsedMs = 0;
+    match = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, startedAt: Date.now() };
+    recordedHand = 0;
     chartHover = null;
     game.startMatch(stackBb);
     dealHand();
@@ -269,9 +281,24 @@ export function mount(root: Element): void {
     }
   };
 
+  const recordFinishedHand = () => {
+    if ((game.phase !== "hand_over" && game.phase !== "match_over") || recordedHand === game.handNumber) return;
+    recordedHand = game.handNumber;
+    const summary = {
+      ...match,
+      durationMs: Math.round(elapsedMs),
+      startBb: stackBb,
+      levelMinutes,
+      hands: game.handNumber,
+      result: matchResult(game),
+    };
+    persist(saveHand(summary, recordHand(game, match.id)));
+  };
+
   const runAuto = async (id: number) => {
     let guard = 0;
     while (guard++ < 30) {
+      recordFinishedHand();
       if (game.phase === "betting" && game.toAct === 1) {
         thinking = true;
         render();
@@ -327,7 +354,7 @@ export function mount(root: Element): void {
   );
 
   document.addEventListener("keydown", (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (history.isOpen() || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.target instanceof HTMLInputElement && !["range", "checkbox"].includes(event.target.type)) return;
     if (busy || game.phase !== "betting" || game.toAct !== 0) return;
     const key = event.key.toLowerCase();
@@ -358,7 +385,7 @@ export function mount(root: Element): void {
   setInterval(() => {
     const now = performance.now();
     // Cap the step so time spent asleep or in a throttled background tab is not counted.
-    if (matchLive() && !document.hidden) elapsedMs += Math.min(1000, now - lastTick);
+    if (matchLive() && !document.hidden && !history.isOpen()) elapsedMs += Math.min(1000, now - lastTick);
     lastTick = now;
     const next = document.querySelector("#next-blind");
     const text = nextBlindText();

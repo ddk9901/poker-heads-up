@@ -58,6 +58,8 @@ export class Game {
   revealCpu = false;
   handNames: [string, string] = ["", ""];
   log: string[] = [];
+  /** The current hand's part of the log, complete even when `log` drops old lines. */
+  handLog: string[] = [];
   history: StackHistory = [];
 
   constructor() {
@@ -108,6 +110,7 @@ export class Game {
     const raised = level > this.level;
     this.level = level;
     this.handNumber += 1;
+    this.handLog = [];
     this.button = (1 - this.button) as SeatIndex;
     this.pot = 0;
     this.board = [];
@@ -407,6 +410,7 @@ export class Game {
 
   private pushLog(line: string): void {
     this.log.push(line);
+    this.handLog.push(line);
     if (this.log.length > 200) this.log.splice(0, this.log.length - 200);
   }
 }

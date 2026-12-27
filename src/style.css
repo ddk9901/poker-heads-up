@@ -60,6 +60,7 @@ h1 {
 
 .setup {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: end;
   margin: 0;
@@ -342,6 +343,43 @@ aside {
 .tendency-actions input { accent-color: var(--gold); vertical-align: middle; }
 .tendency-actions button { padding: 6px 10px; }
 
+.history {
+  width: min(720px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  padding: 20px;
+  border: 1px solid #3a2c24;
+  border-radius: 16px;
+  background: #1b1410;
+  color: var(--ink);
+}
+.history[open] { display: flex; flex-direction: column; gap: 12px; }
+.history::backdrop { background: rgba(0, 0, 0, 0.6); }
+.history header { display: flex; flex-direction: row; gap: 8px; align-items: center; padding: 0; }
+.history h2 { flex: 1; margin: 0; font-size: 20px; }
+.history p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+.history footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; color: var(--muted); }
+.history-scroll { overflow: auto; min-height: 0; }
+.history table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.history th, .history td { padding: 8px 6px; border-bottom: 1px solid #3a2c24; text-align: left; white-space: nowrap; }
+.history thead th { color: var(--muted); font-weight: 400; }
+.history td button { padding: 5px 12px; }
+.result-win { color: #b7e7c7; }
+.result-loss { color: #f0b4b4; }
+.history-hands details { border-bottom: 1px solid #3a2c24; font-size: 14px; }
+.history-hands summary {
+  display: grid;
+  grid-template-columns: 5.5em 5em 1fr auto;
+  gap: 8px;
+  padding: 10px 4px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.history-hands summary:hover { background: #241912; }
+.history-hands dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 4px 12px; }
+.history-hands dt { color: var(--muted); }
+.history-hands dd { margin: 0; }
+.history-hands ol { margin: 8px 12px 14px; padding: 0; list-style: none; line-height: 1.7; }
+
 .log-head { display: flex; justify-content: space-between; align-items: center; }
 .log-head h2 { margin: 0; font-size: 14px; }
 #log {
@@ -371,4 +409,9 @@ aside {
   .hero .dealer-slot { top: -18px; right: auto; left: -8px; }
   .hero .action-tag { left: 36px; }
   .action-tag.sized { font-size: 15px; }
+  .history { padding: 14px; }
+  .history header { align-items: center; }
+  .history table { font-size: 13px; }
+  .history th, .history td { padding: 8px 4px; }
+  .history td:first-child { white-space: normal; }
 }
