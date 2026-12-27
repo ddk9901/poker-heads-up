@@ -1,0 +1,378 @@
+import { cardText, chipsToBb, freshDeck, type Card } from "./cards";
+import { rankBest } from "./eval";
+
+export type SeatIndex = 0 | 1;
+export type Street = "preflop" | "flop" | "turn" | "river";
+export type Phase = "idle" | "betting" | "between" | "hand_over" | "match_over";
+export type Winner = SeatIndex | "split" | null;
+
+export type Seat = {
+  stack: number;
+  hole: Card[];
+  bet: number;
+  folded: boolean;
+  allIn: boolean;
+  acted: boolean;
+};
+
+export type PlayerAction =
+  | { kind: "fold" }
+  | { kind: "check" }
+  | { kind: "call" }
+  | { kind: "raiseTo"; to: number };
+
+export type Legal = {
+  fold: boolean;
+  check: boolean;
+  call: number;
+  minTo: number | null;
+  maxTo: number | null;
+};
+
+function emptySeat(stack: number): Seat {
+  return { stack, hole: [], bet: 0, folded: false, allIn: false, acted: false };
+}
+
+export class Game {
+  seats: [Seat, Seat];
+  button: SeatIndex = 1;
+  street: Street = "preflop";
+  phase: Phase = "idle";
+  toAct: SeatIndex | null = null;
+  board: Card[] = [];
+  deck: Card[] = [];
+  pot = 0;
+  currentBet = 0;
+  lastFullBet = 0;
+  minRaise = 2;
+  handNumber = 0;
+  startChips = 0;
+  winner: Winner = null;
+  revealCpu = false;
+  handNames: [string, string] = ["", ""];
+  cpuSays = "";
+  log: string[] = [];
+
+  constructor() {
+    this.seats = [emptySeat(0), emptySeat(0)];
+    this.startMatch(100);
+  }
+
+  startMatch(startBb: number): void {
+    if (!Number.isInteger(startBb) || startBb < 1 || startBb > 100000) {
+      throw new Error("invalid stack");
+    }
+    const chips = startBb * 2;
+    this.startChips = chips;
+    this.handNumber = 0;
+    this.button = 1;
+    this.pot = 0;
+    this.board = [];
+    this.deck = [];
+    this.street = "preflop";
+    this.phase = "idle";
+    this.toAct = null;
+    this.currentBet = 0;
+    this.lastFullBet = 0;
+    this.minRaise = 2;
+    this.winner = null;
+    this.revealCpu = false;
+    this.handNames = ["", ""];
+    this.cpuSays = "";
+    this.log = [];
+    this.seats = [emptySeat(chips), emptySeat(chips)];
+  }
+
+  startHand(presetDeck?: Card[]): void {
+    if (this.seats[0].stack <= 0 || this.seats[1].stack <= 0) {
+      this.phase = "match_over";
+      this.toAct = null;
+      return;
+    }
+    this.handNumber += 1;
+    this.button = (1 - this.button) as SeatIndex;
+    this.pot = 0;
+    this.board = [];
+    this.winner = null;
+    this.revealCpu = false;
+    this.handNames = ["", ""];
+    this.cpuSays = "";
+    this.deck = presetDeck ? presetDeck.slice() : freshDeck();
+    for (const seat of this.seats) {
+      seat.hole = [];
+      seat.bet = 0;
+      seat.folded = false;
+      seat.allIn = false;
+      seat.acted = false;
+    }
+    const bb = (1 - this.button) as SeatIndex;
+    this.pushLog(`— ハンド ${this.handNumber} —`);
+    this.pushLog(this.button === 0 ? "あなたがボタン（SB）" : "CPUがボタン（SB）");
+    this.seats[this.button].hole.push(this.draw());
+    this.seats[bb].hole.push(this.draw());
+    this.seats[this.button].hole.push(this.draw());
+    this.seats[bb].hole.push(this.draw());
+    this.street = "preflop";
+    this.post(this.button, 1);
+    this.post(bb, 2);
+    this.currentBet = Math.max(this.seats[0].bet, this.seats[1].bet);
+    this.lastFullBet = this.currentBet;
+    this.minRaise = 2;
+    this.phase = "betting";
+    this.toAct = this.nextToAct(null);
+    if (this.toAct === null) this.endStreet();
+  }
+
+  /** Deal the next street. Used after a betting round closes, including all-in runouts. */
+  dealNext(): void {
+    if (this.phase !== "between") throw new Error("not between streets");
+    if (this.street === "preflop") {
+      this.board.push(this.draw(), this.draw(), this.draw());
+      this.street = "flop";
+      this.pushLog(`フロップ: ${this.board.map(cardText).join(" ")}`);
+    } else if (this.street === "flop") {
+      const turn = this.draw();
+      this.board.push(turn);
+      this.street = "turn";
+      this.pushLog(`ターン: ${cardText(turn)}`);
+    } else if (this.street === "turn") {
+      const river = this.draw();
+      this.board.push(river);
+      this.street = "river";
+      this.pushLog(`リバー: ${cardText(river)}`);
+    } else {
+      throw new Error("no more streets");
+    }
+    this.cpuSays = "";
+    for (const seat of this.seats) seat.acted = false;
+    this.currentBet = 0;
+    this.lastFullBet = 0;
+    this.minRaise = 2;
+    const actors = this.seats.filter((seat) => !seat.folded && !seat.allIn).length;
+    if (actors < 2) {
+      if (this.board.length === 5) this.showdown();
+      else this.phase = "between";
+      return;
+    }
+    this.phase = "betting";
+    this.toAct = this.nextToAct(null);
+    if (this.toAct === null) this.endStreet();
+  }
+
+  legal(index: SeatIndex): Legal {
+    const seat = this.seats[index];
+    const toCall = Math.max(0, this.currentBet - seat.bet);
+    const maxTo = seat.bet + seat.stack;
+    let minTo: number | null = null;
+    if (this.canRaise(index) && maxTo > this.currentBet) {
+      const full = this.currentBet + this.minRaise;
+      minTo = maxTo < full ? maxTo : full;
+    }
+    return {
+      fold: toCall > 0 && !seat.allIn && !seat.folded,
+      check: toCall === 0 && !seat.allIn && !seat.folded,
+      call: toCall > 0 ? Math.min(toCall, seat.stack) : 0,
+      minTo,
+      maxTo: minTo === null ? null : maxTo,
+    };
+  }
+
+  act(index: SeatIndex, action: PlayerAction): void {
+    if (this.phase !== "betting" || this.toAct !== index) throw new Error("not your turn");
+    const legal = this.legal(index);
+    const seat = this.seats[index];
+
+    if (action.kind === "fold") {
+      if (!legal.fold) throw new Error("cannot fold");
+      seat.folded = true;
+      seat.acted = true;
+      this.say(index, "フォールド");
+      this.endStreet();
+      return;
+    }
+
+    if (action.kind === "check") {
+      if (!legal.check) throw new Error("cannot check");
+      seat.acted = true;
+      this.say(index, "チェック");
+    } else if (action.kind === "call") {
+      if (legal.call <= 0) throw new Error("cannot call");
+      const pay = legal.call;
+      this.commit(index, seat.bet + pay);
+      seat.acted = true;
+      this.say(index, seat.allIn ? `オールインでコール（${chipsToBb(seat.bet)}BB）` : `${chipsToBb(pay)}BB をコール`);
+    } else {
+      if (legal.minTo === null || legal.maxTo === null) throw new Error("cannot raise");
+      const to = action.to;
+      if (to < legal.minTo || to > legal.maxTo) throw new Error("illegal size");
+      const opening = this.currentBet === 0;
+      const increment = to - this.currentBet;
+      const full = increment >= this.minRaise;
+      this.commit(index, to);
+      if (full) {
+        this.minRaise = increment;
+        this.lastFullBet = to;
+        const other = this.seats[(1 - index) as SeatIndex];
+        if (!other.folded && !other.allIn) other.acted = false;
+      }
+      this.currentBet = Math.max(this.currentBet, seat.bet);
+      seat.acted = true;
+      const size = `${chipsToBb(to)}BB`;
+      this.say(index, seat.allIn ? `オールイン（${size}）` : opening ? `${size} をベット` : `${size} にレイズ`);
+    }
+
+    if (this.phase !== "betting") return;
+    const next = this.nextToAct(index);
+    if (next === null) this.endStreet();
+    else this.toAct = next;
+  }
+
+  potShown(): number {
+    return this.pot + this.seats[0].bet + this.seats[1].bet;
+  }
+
+  totalChips(): number {
+    return this.potShown() + this.seats[0].stack + this.seats[1].stack;
+  }
+
+  private draw(): Card {
+    const next = this.deck.pop();
+    if (!next) throw new Error("deck empty");
+    return next;
+  }
+
+  private post(index: SeatIndex, amount: number): void {
+    const seat = this.seats[index];
+    const pay = Math.min(amount, seat.stack);
+    seat.stack -= pay;
+    seat.bet += pay;
+    if (seat.stack === 0) seat.allIn = true;
+  }
+
+  private commit(index: SeatIndex, to: number): void {
+    const seat = this.seats[index];
+    const pay = to - seat.bet;
+    if (pay < 0 || pay > seat.stack) throw new Error("bad commit");
+    seat.stack -= pay;
+    seat.bet = to;
+    if (seat.stack === 0) seat.allIn = true;
+  }
+
+  private canRaise(index: SeatIndex): boolean {
+    const seat = this.seats[index];
+    if (seat.folded || seat.allIn) return false;
+    if (seat.bet + seat.stack <= this.currentBet) return false;
+    const other = this.seats[(1 - index) as SeatIndex];
+    const increment = this.currentBet - this.lastFullBet;
+    if (seat.acted && other.allIn && increment > 0 && increment < this.minRaise) return false;
+    return true;
+  }
+
+  private needsAction(index: SeatIndex): boolean {
+    const seat = this.seats[index];
+    if (seat.folded || seat.allIn) return false;
+    if (seat.bet < this.currentBet) return true;
+    return !seat.acted;
+  }
+
+  private nextToAct(from: SeatIndex | null): SeatIndex | null {
+    const bb = (1 - this.button) as SeatIndex;
+    const order: SeatIndex[] = this.street === "preflop" ? [this.button, bb] : [bb, this.button];
+    const candidates: SeatIndex[] = from === null ? order : [(1 - from) as SeatIndex, from];
+    for (const index of candidates) {
+      if (this.needsAction(index)) return index;
+    }
+    return null;
+  }
+
+  private endStreet(): void {
+    this.pullBets();
+    this.toAct = null;
+    if (this.seats[0].folded || this.seats[1].folded) {
+      this.awardPot((this.seats[0].folded ? 1 : 0) as SeatIndex);
+      return;
+    }
+    if (this.street === "river") {
+      this.showdown();
+      return;
+    }
+    this.phase = "between";
+  }
+
+  private pullBets(): void {
+    const matched = Math.min(this.seats[0].bet, this.seats[1].bet);
+    for (const seat of this.seats) {
+      const extra = seat.bet - matched;
+      if (extra > 0) {
+        seat.stack += extra;
+        seat.bet -= extra;
+      }
+    }
+    this.pot += this.seats[0].bet + this.seats[1].bet;
+    this.seats[0].bet = 0;
+    this.seats[1].bet = 0;
+  }
+
+  private awardPot(winner: SeatIndex): void {
+    const amount = this.pot;
+    this.seats[winner].stack += amount;
+    this.pot = 0;
+    this.winner = winner;
+    this.revealCpu = false;
+    this.pushLog(`${winner === 0 ? "あなた" : "CPU"}が ${chipsToBb(amount)}BB を獲得`);
+    this.finishHand();
+  }
+
+  private showdown(): void {
+    const hero = rankBest([...this.seats[0].hole, ...this.board]);
+    const cpu = rankBest([...this.seats[1].hole, ...this.board]);
+    this.handNames = [hero.name, cpu.name];
+    this.revealCpu = true;
+    this.pushLog(`あなた: ${hero.name} / CPU: ${cpu.name}`);
+    if (hero.score > cpu.score) this.give(0);
+    else if (cpu.score > hero.score) this.give(1);
+    else this.split();
+  }
+
+  private give(winner: SeatIndex): void {
+    const amount = this.pot;
+    this.seats[winner].stack += amount;
+    this.pot = 0;
+    this.winner = winner;
+    this.pushLog(`${winner === 0 ? "あなた" : "CPU"}が ${chipsToBb(amount)}BB を獲得`);
+    this.finishHand();
+  }
+
+  private split(): void {
+    const half = Math.floor(this.pot / 2);
+    const rem = this.pot % 2;
+    const bb = (1 - this.button) as SeatIndex;
+    this.seats[this.button].stack += half;
+    this.seats[bb].stack += half + rem;
+    this.pot = 0;
+    this.winner = "split";
+    this.pushLog("ポットを分割");
+    this.finishHand();
+  }
+
+  private finishHand(): void {
+    this.toAct = null;
+    if (this.seats[0].stack <= 0 || this.seats[1].stack <= 0) {
+      this.phase = "match_over";
+      this.pushLog(this.seats[0].stack > 0 ? "あなたの勝ちです" : "CPUの勝ちです");
+      return;
+    }
+    this.phase = "hand_over";
+  }
+
+  private say(index: SeatIndex, text: string): void {
+    const name = index === 0 ? "あなた" : "CPU";
+    this.pushLog(`${name}: ${text}`);
+    this.cpuSays = index === 1 ? text : "";
+  }
+
+  private pushLog(line: string): void {
+    this.log.push(line);
+    if (this.log.length > 200) this.log.splice(0, this.log.length - 200);
+  }
+}
