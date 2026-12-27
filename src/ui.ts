@@ -1,5 +1,6 @@
 import { DEFAULT_LEVEL_MINUTES, LEVELS, levelAt } from "./blinds";
 import { amountText, bbText, cardText, chipText, isRed, type Card } from "./cards";
+import { chartHtml, handAt, plotHtml } from "./chart";
 import { cpuAction } from "./cpu";
 import { rankBest } from "./eval";
 import { Game, type PlayerAction, type SeatIndex } from "./game";
@@ -26,6 +27,10 @@ export function mount(root: Element): void {
   let levelMinutes = DEFAULT_LEVEL_MINUTES;
   /** Play time of this match; drives the blind level. Stops while the tab is hidden. */
   let elapsedMs = 0;
+  game.startMatch(stackBb);
+  /** Hand pointed at in the stack chart. */
+  let chartHover: number | null = null;
+  let chartTableOpen = false;
   let busy = false;
   let thinking = false;
   let sliderValue = 4;
@@ -45,6 +50,7 @@ export function mount(root: Element): void {
       if (sliderValue < legal.minTo || sliderValue > (legal.maxTo ?? legal.minTo)) sliderValue = legal.minTo;
     }
     const locked = matchLive() ? "disabled" : "";
+    const tableScroll = document.querySelector(".chart-rows")?.scrollTop ?? 0;
     root.innerHTML = `
       <div class="app">
         <header>
@@ -96,6 +102,7 @@ export function mount(root: Element): void {
             <p>ブラインドは ${blindText(0)} から始まり、時間が来ると次のハンドから上がります。ヘッズアップではボタンが SB で、プリフロップはボタンから行動します。</p>
             <p>先にスタックが 0 になった方が負けです。チップの合計は ${chipText(game.startChips * 2)}。</p>
           </div>
+          ${chartHtml(game.history, chartHover, chartTableOpen)}
           <div class="log-head">
             <h2>アクション</h2>
             <button type="button" id="resign" ${game.phase === "idle" ? "disabled" : ""}>最初から</button>
@@ -106,6 +113,8 @@ export function mount(root: Element): void {
     `;
     bind();
     animateDealer();
+    const rows = document.querySelector(".chart-rows");
+    if (rows) rows.scrollTop = tableScroll;
     const log = document.querySelector("#log");
     if (log) log.scrollTop = log.scrollHeight;
   };
@@ -209,6 +218,7 @@ export function mount(root: Element): void {
     matchId += 1;
     thinking = false;
     elapsedMs = 0;
+    chartHover = null;
     game.startMatch(stackBb);
     dealHand();
     void advance();
@@ -259,6 +269,30 @@ export function mount(root: Element): void {
       break;
     }
   };
+
+  // Listen on the document: renders replace the chart, so its own leave events are not reliable.
+  const trackChart = (event: PointerEvent) => {
+    const svg = event.target instanceof Element ? event.target.closest("#plot svg") : null;
+    let hover: number | null = null;
+    if (svg) {
+      const box = svg.getBoundingClientRect();
+      hover = handAt(game.history, (event.clientX - box.left) / box.width);
+    }
+    if (hover === chartHover) return;
+    chartHover = hover;
+    const plot = document.querySelector("#plot");
+    if (plot) plot.innerHTML = plotHtml(game.history, chartHover);
+  };
+  document.addEventListener("pointermove", trackChart);
+  document.addEventListener("pointerdown", trackChart);
+  root.addEventListener(
+    "toggle",
+    (event) => {
+      const target = event.target;
+      if (target instanceof HTMLDetailsElement && target.isConnected) chartTableOpen = target.open;
+    },
+    true,
+  );
 
   document.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;

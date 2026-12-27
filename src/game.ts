@@ -1,5 +1,6 @@
 import { LEVELS } from "./blinds";
 import { amountText, cardText, chipText, freshDeck, type Card } from "./cards";
+import type { StackHistory } from "./chart";
 import { rankBest } from "./eval";
 
 export type SeatIndex = 0 | 1;
@@ -57,6 +58,7 @@ export class Game {
   revealCpu = false;
   handNames: [string, string] = ["", ""];
   log: string[] = [];
+  history: StackHistory = [];
 
   constructor() {
     this.seats = [emptySeat(0), emptySeat(0)];
@@ -94,6 +96,7 @@ export class Game {
     this.handNames = ["", ""];
     this.log = [];
     this.seats = [emptySeat(chips), emptySeat(chips)];
+    this.history = [[chips, chips]];
   }
 
   startHand(presetDeck?: Card[], level = this.level): void {
@@ -386,6 +389,7 @@ export class Game {
   }
 
   private finishHand(): void {
+    this.history.push([this.seats[0].stack, this.seats[1].stack]);
     this.toAct = null;
     if (this.seats[0].stack <= 0 || this.seats[1].stack <= 0) {
       this.phase = "match_over";

@@ -280,6 +280,10 @@ button.danger { background: var(--danger); }
 input[type="range"] { width: 100%; accent-color: var(--gold); }
 
 aside {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -289,6 +293,50 @@ aside {
 }
 .rules { display: grid; gap: 8px; margin: 0; font-size: 13px; line-height: 1.5; }
 .rules p { margin: 0; }
+.chart { --hero: #c98500; --cpu: #3987e5; max-width: 480px; }
+.chart-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
+.chart h2 { margin: 0; font-size: 14px; color: var(--muted); }
+.legend { display: flex; gap: 12px; font-size: 12px; }
+.key {
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  margin-right: 6px;
+  vertical-align: middle;
+  background: var(--hero);
+}
+.key.cpu { background: var(--cpu); }
+#plot { position: relative; }
+#plot svg { display: block; width: 100%; height: auto; }
+#plot text { fill: var(--muted); font-size: 11.5px; }
+#plot .grid { stroke: #2c221c; }
+#plot .crosshair { stroke: var(--muted); }
+#plot .line { fill: none; stroke: var(--hero); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#plot .line.cpu { stroke: var(--cpu); }
+#plot .dot { fill: var(--hero); stroke: #120e0c; stroke-width: 2; }
+#plot .dot.cpu { fill: var(--cpu); }
+.chart-tip {
+  position: absolute;
+  top: 4px;
+  z-index: 1;
+  padding: 6px 10px;
+  border: 1px solid #3a2c24;
+  border-radius: 8px;
+  background: #241912;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.chart-tip strong { color: var(--ink); }
+.chart summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+.chart-rows { max-height: 160px; margin-top: 6px; overflow: auto; }
+.chart table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.chart th, .chart td { padding: 3px 4px; border-bottom: 1px solid #2c221c; text-align: right; font-weight: 400; }
+.chart th:first-child { text-align: left; }
+.chart thead th { color: var(--muted); }
+
 .log-head { display: flex; justify-content: space-between; align-items: center; }
 .log-head h2 { margin: 0; font-size: 14px; }
 #log {
@@ -296,7 +344,8 @@ aside {
   margin: 0;
   padding: 0;
   overflow: auto;
-  flex: 1;
+  flex: 1 0 160px;
+  height: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -308,8 +357,8 @@ aside {
 
 @media (max-width: 980px) {
   .app { grid-template-columns: 1fr; }
-  aside { grid-column: 1; grid-row: auto; border-left: 0; border-top: 1px solid #3a2c24; }
-  #log { max-height: 240px; }
+  aside { grid-column: 1; grid-row: auto; position: static; height: auto; border-left: 0; border-top: 1px solid #3a2c24; }
+  #log { flex: none; height: auto; max-height: 240px; }
   header { flex-direction: column; align-items: start; }
   .felt { border-radius: 28px; padding: 18px; min-height: 480px; gap: 48px; }
   .card { width: 48px; height: 68px; }

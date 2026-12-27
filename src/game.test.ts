@@ -65,6 +65,7 @@ describe("heads-up no-limit", () => {
     expect(game.handNames[0]).toContain("ツーペア");
     expect(game.seats[0].stack).toBe(202);
     expect(game.potWon).toBe(4);
+    expect(game.history).toEqual([[200, 200], [202, 198]]);
     expect(game.seats[1].stack).toBe(198);
     expect(game.totalChips()).toBe(400);
   });
@@ -181,6 +182,7 @@ describe("heads-up no-limit", () => {
     expect(game.legal(0).minTo).toBe(30);
     game.startMatch(100);
     expect(game.bb).toBe(2);
+    expect(game.history).toEqual([[200, 200]]);
   });
 
   it("puts a player who cannot cover the big blind all-in", () => {
