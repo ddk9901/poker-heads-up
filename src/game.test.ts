@@ -50,6 +50,7 @@ describe("heads-up no-limit", () => {
     expect(game.phase).toBe("hand_over");
     expect(game.seats[0].stack).toBe(199);
     expect(game.seats[1].stack).toBe(201);
+    expect(game.potWon).toBe(2);
     expect(game.pot).toBe(0);
     expect(game.totalChips()).toBe(400);
   });
@@ -63,6 +64,7 @@ describe("heads-up no-limit", () => {
     expect(game.winner).toBe(0);
     expect(game.handNames[0]).toContain("ツーペア");
     expect(game.seats[0].stack).toBe(202);
+    expect(game.potWon).toBe(4);
     expect(game.seats[1].stack).toBe(198);
     expect(game.totalChips()).toBe(400);
   });
@@ -73,6 +75,7 @@ describe("heads-up no-limit", () => {
     game.startHand(deckFromDealOrder("2c 3c 7d 8d As Kh Qd Jc Td"));
     playChecks(game);
     expect(game.winner).toBe("split");
+    expect(game.potWon).toBe(2);
     expect(game.seats[0].stack).toBe(200);
     expect(game.seats[1].stack).toBe(200);
   });
@@ -112,16 +115,16 @@ describe("heads-up no-limit", () => {
     const game = new Game();
     game.startMatch(100);
     game.startHand(deckFromDealOrder("Ah 2c Kh 7d As Kd 2h 9c 3s"));
-    expect(game.seats.map((s) => s.lastAction)).toEqual(["ブラインド 0.5 BB", "ブラインド 1 BB"]);
+    expect(game.seats.map((s) => s.lastAction)).toEqual(["ブラインド 50（0.5BB）", "ブラインド 100（1BB）"]);
     game.act(0, { kind: "raiseTo", to: 5 });
     game.act(1, { kind: "raiseTo", to: 15 });
-    expect(game.seats.map((s) => s.lastAction)).toEqual(["レイズ 2.5 BB", "レイズ 7.5 BB"]);
+    expect(game.seats.map((s) => s.lastAction)).toEqual(["レイズ 250（2.5BB）", "レイズ 750（7.5BB）"]);
     game.act(0, { kind: "call" });
     expect(game.seats[0].lastAction).toBe("コール");
     game.dealNext();
     expect(game.seats.map((s) => s.lastAction)).toEqual(["", ""]);
     game.act(1, { kind: "raiseTo", to: 10 });
-    expect(game.seats[1].lastAction).toBe("ベット 5 BB");
+    expect(game.seats[1].lastAction).toBe("ベット 500（5BB）");
   });
 
   it("reopens action after a full raise", () => {
@@ -162,11 +165,40 @@ describe("heads-up no-limit", () => {
     expect(game.totalChips()).toBe(4);
   });
 
-  it("conserves chips across random hands and cpu decisions", () => {
+  it("applies the blind level from the hand it is given", () => {
+    const game = new Game();
+    game.startMatch(100);
+    game.startHand();
+    game.act(0, { kind: "fold" });
+    game.startHand(undefined, 4);
+    expect([game.sb, game.bb]).toEqual([15, 30]);
+    expect([game.seats[1].bet, game.seats[0].bet]).toEqual([15, 30]);
+    expect(game.legal(1).minTo).toBe(60);
+    expect(game.log).toContain("ブラインドアップ: 750 / 1,500");
+    game.act(1, { kind: "call" });
+    game.act(0, { kind: "check" });
+    game.dealNext();
+    expect(game.legal(0).minTo).toBe(30);
+    game.startMatch(100);
+    expect(game.bb).toBe(2);
+  });
+
+  it("puts a player who cannot cover the big blind all-in", () => {
+    const game = new Game();
+    game.startMatch(10);
+    game.startHand(deckFromDealOrder("Ah 2c Kh 7d As Kd 2h 9c 3s"), 4);
+    expect(game.seats[1].allIn).toBe(true);
+    expect(game.legal(0)).toMatchObject({ fold: true, call: 5, minTo: null });
+    playChecks(game);
+    expect(game.phase).toBe("match_over");
+    expect(game.totalChips()).toBe(40);
+  });
+
+  it("conserves chips across random hands, cpu decisions and blind levels", () => {
     const game = new Game();
     game.startMatch(20);
     for (let hand = 0; hand < 25 && game.phase !== "match_over"; hand++) {
-      if (game.phase === "idle" || game.phase === "hand_over") game.startHand();
+      if (game.phase === "idle" || game.phase === "hand_over") game.startHand(undefined, Math.floor(hand / 5));
       let guard = 0;
       while (game.phase === "betting" || game.phase === "between") {
         if (++guard > 80) throw new Error("stalled");

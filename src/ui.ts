@@ -1,4 +1,5 @@
-import { cardText, chipsToBb, isRed, type Card } from "./cards";
+import { DEFAULT_LEVEL_MINUTES, LEVELS, levelAt } from "./blinds";
+import { amountText, bbText, cardText, chipText, isRed, type Card } from "./cards";
 import { cpuAction } from "./cpu";
 import { rankBest } from "./eval";
 import { Game, type PlayerAction, type SeatIndex } from "./game";
@@ -11,10 +12,20 @@ const STREET: Record<string, string> = {
 };
 
 const DEALER_MOVE_MS = 650;
+/** A finished hand's result is held, then faded out; the next hand is dealt once it is gone. */
+const FOLD_HOLD_MS = 1200;
+const SHOWDOWN_HOLD_MS = 3200;
+const RESULT_FADE_MS = 800;
+const AFTER_FADE_MS = 150;
+const DEFAULT_STACK_BB = 200;
+const LEVEL_MINUTE_CHOICES = [1, 2, 3, 5, 0];
 
 export function mount(root: Element): void {
   const game = new Game();
-  let stackBb = 100;
+  let stackBb = DEFAULT_STACK_BB;
+  let levelMinutes = DEFAULT_LEVEL_MINUTES;
+  /** Play time of this match; drives the blind level. Stops while the tab is hidden. */
+  let elapsedMs = 0;
   let busy = false;
   let thinking = false;
   let sliderValue = 4;
@@ -25,13 +36,15 @@ export function mount(root: Element): void {
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+  const matchLive = () => game.phase === "betting" || game.phase === "between" || game.phase === "hand_over";
+
   const render = () => {
     const heroTurn = !busy && game.phase === "betting" && game.toAct === 0;
     const legal = heroTurn ? game.legal(0) : null;
     if (legal?.minTo != null) {
       if (sliderValue < legal.minTo || sliderValue > (legal.maxTo ?? legal.minTo)) sliderValue = legal.minTo;
     }
-    const matchLive = game.phase === "betting" || game.phase === "between" || game.phase === "hand_over";
+    const locked = matchLive() ? "disabled" : "";
     root.innerHTML = `
       <div class="app">
         <header>
@@ -41,21 +54,31 @@ export function mount(root: Element): void {
           </div>
           <form class="setup" id="setup">
             <label>初期スタック
-              <input id="stack" type="number" min="1" max="100000" step="1" value="${stackBb}" ${matchLive ? "disabled" : ""} />
+              <input id="stack" type="number" min="1" max="100000" step="1" value="${stackBb}" ${locked} />
               BB
             </label>
-            <button type="submit" class="primary" ${matchLive ? "disabled" : ""}>
+            <label>ブラインドアップ
+              <select id="level-minutes" ${locked}>
+                ${LEVEL_MINUTE_CHOICES.map((m) => `<option value="${m}" ${m === levelMinutes ? "selected" : ""}>${m ? `${m}分ごと` : "なし"}</option>`).join("")}
+              </select>
+            </label>
+            <button type="submit" class="primary" ${locked}>
               ${game.phase === "match_over" ? "新しい対戦" : "対戦開始"}
             </button>
           </form>
         </header>
         <main>
+          <div class="blinds">
+            <span>ブラインド <strong>${blindText(game.level)}</strong></span>
+            <span id="next-blind">${nextBlindText()}</span>
+          </div>
           <section class="felt" aria-label="ポーカーテーブル">
             ${seatHtml(game, 1, thinking)}
             <div class="center">
               <div class="pot">
                 <span>ポット</span>
-                <strong>${chipsToBb(game.potShown())} BB</strong>
+                <strong>${chipText(game.potShown())}</strong>
+                <small>${bbText(game.potShown(), game.bb)}</small>
               </div>
               <div class="board">${boardHtml(game)}</div>
               <p class="street">${streetLabel(game)}</p>
@@ -70,8 +93,8 @@ export function mount(root: Element): void {
         </main>
         <aside>
           <div class="rules">
-            <p>ブラインド 0.5 / 1 BB。ヘッズアップではボタンが SB で、プリフロップはボタンから行動します。</p>
-            <p>先にスタックが 0 になった方が負けです。チップの合計は ${chipsToBb(game.startChips * 2)} BB。</p>
+            <p>ブラインドは ${blindText(0)} から始まり、時間が来ると次のハンドから上がります。ヘッズアップではボタンが SB で、プリフロップはボタンから行動します。</p>
+            <p>先にスタックが 0 になった方が負けです。チップの合計は ${chipText(game.startChips * 2)}。</p>
           </div>
           <div class="log-head">
             <h2>アクション</h2>
@@ -85,6 +108,16 @@ export function mount(root: Element): void {
     animateDealer();
     const log = document.querySelector("#log");
     if (log) log.scrollTop = log.scrollHeight;
+  };
+
+  const nextBlindText = (): string => {
+    if (levelMinutes === 0) return "固定";
+    if (!matchLive()) return `${levelMinutes}分ごとに上昇`;
+    const due = levelAt(elapsedMs, levelMinutes);
+    if (due > game.level) return `次のハンドから ${blindText(due)}`;
+    if (game.level === LEVELS.length - 1) return "最終レベル";
+    const seconds = Math.ceil(((game.level + 1) * levelMinutes * 60_000 - elapsedMs) / 1000);
+    return `次 ${blindText(game.level + 1)} まで ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   };
 
   /** Slide the dealer button over from the other seat. Renders replace the DOM, so resume mid-way if needed. */
@@ -123,15 +156,16 @@ export function mount(root: Element): void {
       const value = Number((event.target as HTMLInputElement).value);
       if (Number.isInteger(value) && value >= 1) stackBb = value;
     });
+    document.querySelector("#level-minutes")?.addEventListener("change", (event) => {
+      levelMinutes = Number((event.target as HTMLSelectElement).value);
+      render();
+      document.querySelector<HTMLElement>("#level-minutes")?.focus();
+    });
     document.querySelector("#resign")?.addEventListener("click", () => {
       if (game.phase === "idle") return;
       if (game.phase !== "match_over" && !window.confirm("この対戦を捨てて最初から始めますか？")) return;
       stackBb = readStack();
       startMatch();
-    });
-    document.querySelector("#next")?.addEventListener("click", () => {
-      if (busy || game.phase !== "hand_over") return;
-      beginHand();
     });
     document.querySelector("#fold")?.addEventListener("click", () => {
       void act({ kind: "fold" });
@@ -144,7 +178,9 @@ export function mount(root: Element): void {
       void act({ kind: "raiseTo", to: sliderValue });
     });
     document.querySelector("#slider")?.addEventListener("input", (event) => {
-      setRaise(Number((event.target as HTMLInputElement).value));
+      const legal = game.legal(0);
+      if (legal.minTo == null || legal.maxTo == null) return;
+      setRaise(snapTo(game, Number((event.target as HTMLInputElement).value), legal.minTo, legal.maxTo));
     });
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-size]")) {
       button.addEventListener("click", (event) => {
@@ -163,18 +199,19 @@ export function mount(root: Element): void {
     await advance();
   };
 
-  const beginHand = () => {
-    game.startHand();
+  const dealHand = () => {
+    game.startHand(undefined, levelAt(elapsedMs, levelMinutes));
     sliderValue = 0; // render() raises this to the minimum on the player's first turn
     dealerMovedAt = game.handNumber > 1 ? performance.now() : null;
-    void advance();
   };
 
   const startMatch = () => {
     matchId += 1;
     thinking = false;
+    elapsedMs = 0;
     game.startMatch(stackBb);
-    beginHand();
+    dealHand();
+    void advance();
   };
 
   /** Run CPU turns and deals until the player must act, unless the match is restarted meanwhile. */
@@ -211,6 +248,14 @@ export function mount(root: Element): void {
         game.dealNext();
         continue;
       }
+      if (game.phase === "hand_over") {
+        render();
+        await sleep(resultHoldMs(game) + RESULT_FADE_MS + AFTER_FADE_MS);
+        if (id !== matchId) return;
+        dealHand();
+        guard = 0;
+        continue;
+      }
       break;
     }
   };
@@ -231,7 +276,7 @@ export function mount(root: Element): void {
       const legal = game.legal(0);
       if (legal.minTo == null || legal.maxTo == null) return;
       event.preventDefault();
-      const to = sliderValue + (key === "arrowleft" ? -1 : 1);
+      const to = sliderValue + (key === "arrowleft" ? -game.sb : game.sb);
       setRaise(Math.min(legal.maxTo, Math.max(legal.minTo, to)));
     } else if (key === "enter") {
       // Let a focused button handle Enter itself.
@@ -243,13 +288,35 @@ export function mount(root: Element): void {
     }
   });
 
+  let lastTick = performance.now();
+  setInterval(() => {
+    const now = performance.now();
+    // Cap the step so time spent asleep or in a throttled background tab is not counted.
+    if (matchLive() && !document.hidden) elapsedMs += Math.min(1000, now - lastTick);
+    lastTick = now;
+    const next = document.querySelector("#next-blind");
+    const text = nextBlindText();
+    if (next && next.textContent !== text) next.textContent = text;
+  }, 250);
+
   render();
+}
+
+function blindText(level: number): string {
+  const sb = LEVELS[level]!;
+  return `${chipText(sb)} / ${chipText(sb * 2)}`;
+}
+
+/** Snap a slider position to half-big-blind steps from the minimum, keeping all-in reachable. */
+function snapTo(game: Game, value: number, minTo: number, maxTo: number): number {
+  if (value >= maxTo - game.sb / 2) return maxTo;
+  return Math.min(maxTo, minTo + Math.round((value - minTo) / game.sb) * game.sb);
 }
 
 function readStack(): number {
   const input = document.querySelector("#stack") as HTMLInputElement | null;
-  const value = Number(input?.value ?? 100);
-  if (!Number.isInteger(value) || value < 1) return 100;
+  const value = Number(input?.value ?? DEFAULT_STACK_BB);
+  if (!Number.isInteger(value) || value < 1) return DEFAULT_STACK_BB;
   return Math.min(100000, value);
 }
 
@@ -263,22 +330,31 @@ function streetLabel(game: Game): string {
 
 function hint(game: Game, legal: ReturnType<Game["legal"]> | null): string {
   if (game.phase === "idle") return "初期スタックを決めて対戦を始めてください。F フォールド、C チェック / コール、←→ で 0.5BB ずつ調整、Enter でベット。";
-  if (game.phase === "hand_over") return "「次のハンド」で続行します。ボタンは毎ハンド交代します。";
+  if (game.phase === "hand_over") return "まもなく次のハンドが始まります。";
   if (game.phase === "match_over") return game.seats[0].stack > 0 ? "CPUのスタックが0になりました。" : "あなたのスタックが0になりました。";
   if (game.phase === "between" || (game.phase === "betting" && game.toAct === 1)) return "CPUが考えています。";
   if (!legal) return "";
   if (legal.call > 0) {
     const pct = (legal.call / (game.potShown() + legal.call)) * 100;
-    return `コール ${chipsToBb(legal.call)}BB。必要勝率 ${pct.toFixed(0)}%。`;
+    return `コール ${amountText(legal.call, game.bb)}。必要勝率 ${pct.toFixed(0)}%。`;
   }
   return game.button === 0 ? "あなたはボタン（SB）です。" : "あなたは BB です。フロップ以降はあなたが先に行動します。";
+}
+
+function resultHoldMs(game: Game): number {
+  return game.revealCpu ? SHOWDOWN_HOLD_MS : FOLD_HOLD_MS;
 }
 
 function bannerHtml(game: Game): string {
   if (game.phase === "hand_over") {
     const title =
-      game.winner === "split" ? "スプリット" : game.winner === 0 ? "ポット獲得" : "CPUが獲得";
-    return `<div class="banner"><strong>${title}</strong><button type="button" id="next">次のハンド</button></div>`;
+      game.winner === "split" ? "引き分け（それぞれ獲得）" : game.winner === 0 ? "あなたが獲得" : "CPUが獲得";
+    const tone = game.winner === 0 ? "good" : game.winner === 1 ? "bad" : "";
+    return `
+      <div class="banner result ${tone}" style="animation: result-fade ${RESULT_FADE_MS}ms ease-in ${resultHoldMs(game)}ms forwards">
+        <span>${title}</span>
+        <strong>+${amountText(game.potWon, game.bb)}</strong>
+      </div>`;
   }
   if (game.phase === "match_over") {
     const won = game.seats[0].stack > 0;
@@ -305,7 +381,7 @@ function seatHtml(game: Game, index: SeatIndex, thinking: boolean): string {
           <span>${game.button === index ? "BTN / SB" : "BB"}</span>
           ${seat.allIn ? `<em>オールイン</em>` : ""}
         </div>
-        <div class="stack">${chipsToBb(seat.stack)} BB</div>
+        <div class="stack">${chipText(seat.stack)} <small>${bbText(seat.stack, game.bb)}</small></div>
         ${made ? `<div class="made">${made}</div>` : ""}
       </div>
     </div>
@@ -350,7 +426,7 @@ function controlsHtml(game: Game, legal: ReturnType<Game["legal"]> | null, slide
   const passive = legal.check
     ? "チェック"
     : legal.call > 0
-      ? `${allInCall ? "オールイン" : "コール"} ${chipsToBb(legal.call)} BB`
+      ? `${allInCall ? "オールイン" : "コール"} ${amountText(legal.call, game.bb)}`
       : "";
   const raise =
     legal.minTo == null || legal.maxTo == null
@@ -379,8 +455,8 @@ function controlsHtml(game: Game, legal: ReturnType<Game["legal"]> | null, slide
 function raiseLabel(game: Game, to: number): string {
   const legal = game.legal(0);
   const allIn = legal.maxTo != null && to === legal.maxTo && to === game.seats[0].bet + game.seats[0].stack;
-  if (allIn) return `オールイン ${chipsToBb(to)} BB`;
-  return game.currentBet > 0 ? `${chipsToBb(to)} BB にレイズ` : `${chipsToBb(to)} BB をベット`;
+  if (allIn) return `オールイン ${amountText(to, game.bb)}`;
+  return game.currentBet > 0 ? `${amountText(to, game.bb)} にレイズ` : `${amountText(to, game.bb)} をベット`;
 }
 
 function presetTo(game: Game, kind: string, minTo: number, maxTo: number): number {
@@ -390,7 +466,7 @@ function presetTo(game: Game, kind: string, minTo: number, maxTo: number): numbe
   const call = Math.max(0, game.currentBet - game.seats[0].bet);
   const target =
     game.currentBet === 0
-      ? Math.max(2, Math.round(game.potShown() * fraction))
+      ? Math.max(game.bb, Math.round(game.potShown() * fraction))
       : game.currentBet + Math.max(game.minRaise, Math.round((game.potShown() + call) * fraction));
   return Math.min(maxTo, Math.max(minTo, target));
 }

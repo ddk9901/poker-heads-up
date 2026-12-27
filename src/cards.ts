@@ -49,8 +49,17 @@ export function unseenCards(known: Card[]): Card[] {
   return freshDeck().filter((c) => !known.some((k) => k.r === c.r && k.s === c.s));
 }
 
-/** Chips are half-big-blinds: 2 chips = 1 BB, 1 chip = SB. */
-export function chipsToBb(chips: number): string {
-  const bb = chips / 2;
-  return Number.isInteger(bb) ? String(bb) : bb.toFixed(1);
+/** What one internal chip (the first level's small blind) is worth on screen. */
+const CHIP_VALUE = 50;
+
+export function chipText(chips: number): string {
+  return (chips * CHIP_VALUE).toLocaleString("ja-JP");
+}
+
+export function bbText(chips: number, bb: number): string {
+  return `${Math.round((chips / bb) * 10) / 10}BB`;
+}
+
+export function amountText(chips: number, bb: number): string {
+  return `${chipText(chips)}（${bbText(chips, bb)}）`;
 }

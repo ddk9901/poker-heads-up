@@ -48,7 +48,7 @@ function raiseTo(legal: Legal, to: number): PlayerAction {
 function potTarget(game: Game, fraction: number): number {
   const seat = game.seats[1];
   const call = Math.max(0, game.currentBet - seat.bet);
-  if (game.currentBet === 0) return Math.max(2, Math.round(game.potShown() * fraction));
+  if (game.currentBet === 0) return Math.max(game.bb, Math.round(game.potShown() * fraction));
   const potAfterCall = game.potShown() + call;
   return game.currentBet + Math.max(game.minRaise, Math.round(potAfterCall * fraction));
 }
@@ -57,12 +57,12 @@ function preflop(game: Game, legal: Legal, a: Card, b: Card): PlayerAction {
   const score = chen(a, b);
   const inPosition = game.button === 1;
   const stack = game.seats[1].stack + game.seats[1].bet;
-  const facingRaise = game.currentBet > 2;
+  const facingRaise = game.currentBet > game.bb;
   const toCall = legal.call;
 
   if (!facingRaise) {
     const open = score >= 6 || (score >= 2 && Math.random() < 0.82) || Math.random() < 0.22;
-    if (open && legal.minTo != null) return raiseTo(legal, Math.min(stack, inPosition ? 5 : 6));
+    if (open && legal.minTo != null) return raiseTo(legal, Math.min(stack, game.bb * (inPosition ? 2.5 : 3)));
     if (legal.check) return { kind: "check" };
     if (legal.call > 0 && (score >= 1 || Math.random() < 0.5)) return { kind: "call" };
     if (legal.fold) return { kind: "fold" };
@@ -70,10 +70,10 @@ function preflop(game: Game, legal: Legal, a: Card, b: Card): PlayerAction {
   }
 
   const potOdds = toCall / Math.max(1, game.potShown() + toCall);
-  if (stack <= 40 && score >= 8 && legal.minTo != null) return raiseTo(legal, stack);
+  if (stack <= 20 * game.bb && score >= 8 && legal.minTo != null) return raiseTo(legal, stack);
   if (score >= 14) return raiseTo(legal, Math.max(legal.minTo ?? stack, Math.min(stack, game.currentBet * 3)));
   if (score >= 11 && Math.random() < 0.72) return raiseTo(legal, Math.min(stack, game.currentBet * 3));
-  if (toCall > 0 && score >= 8 && toCall <= 16) return { kind: "call" };
+  if (toCall > 0 && score >= 8 && toCall <= 8 * game.bb) return { kind: "call" };
   if (toCall > 0 && score + (inPosition ? 1.5 : 0) >= 6 && potOdds <= 0.4) return { kind: "call" };
   if (legal.fold && score < 8) return { kind: "fold" };
   return fallback(legal);

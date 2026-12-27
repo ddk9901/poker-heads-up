@@ -1,4 +1,5 @@
-import { cardText, chipsToBb, freshDeck, type Card } from "./cards";
+import { LEVELS } from "./blinds";
+import { amountText, cardText, chipText, freshDeck, type Card } from "./cards";
 import { rankBest } from "./eval";
 
 export type SeatIndex = 0 | 1;
@@ -46,9 +47,13 @@ export class Game {
   pot = 0;
   currentBet = 0;
   minRaise = 2;
+  /** Blind level of the current hand; index into LEVELS. */
+  level = 0;
   handNumber = 0;
   startChips = 0;
   winner: Winner = null;
+  /** Chips the winner collected from the last pot; each player's larger share when split. */
+  potWon = 0;
   revealCpu = false;
   handNames: [string, string] = ["", ""];
   log: string[] = [];
@@ -58,11 +63,20 @@ export class Game {
     this.startMatch(100);
   }
 
+  get sb(): number {
+    return LEVELS[this.level]!;
+  }
+
+  get bb(): number {
+    return this.sb * 2;
+  }
+
   startMatch(startBb: number): void {
     if (!Number.isInteger(startBb) || startBb < 1 || startBb > 100000) {
       throw new Error("invalid stack");
     }
-    const chips = startBb * 2;
+    this.level = 0;
+    const chips = startBb * this.bb;
     this.startChips = chips;
     this.handNumber = 0;
     this.button = 1;
@@ -73,25 +87,29 @@ export class Game {
     this.phase = "idle";
     this.toAct = null;
     this.currentBet = 0;
-    this.minRaise = 2;
+    this.minRaise = this.bb;
     this.winner = null;
+    this.potWon = 0;
     this.revealCpu = false;
     this.handNames = ["", ""];
     this.log = [];
     this.seats = [emptySeat(chips), emptySeat(chips)];
   }
 
-  startHand(presetDeck?: Card[]): void {
+  startHand(presetDeck?: Card[], level = this.level): void {
     if (this.seats[0].stack <= 0 || this.seats[1].stack <= 0) {
       this.phase = "match_over";
       this.toAct = null;
       return;
     }
+    const raised = level > this.level;
+    this.level = level;
     this.handNumber += 1;
     this.button = (1 - this.button) as SeatIndex;
     this.pot = 0;
     this.board = [];
     this.winner = null;
+    this.potWon = 0;
     this.revealCpu = false;
     this.handNames = ["", ""];
     this.deck = presetDeck ? presetDeck.slice() : freshDeck();
@@ -105,16 +123,17 @@ export class Game {
     }
     const bb = (1 - this.button) as SeatIndex;
     this.pushLog(`— ハンド ${this.handNumber} —`);
+    if (raised) this.pushLog(`ブラインドアップ: ${chipText(this.sb)} / ${chipText(this.bb)}`);
     this.pushLog(this.button === 0 ? "あなたがボタン（SB）" : "CPUがボタン（SB）");
     this.seats[this.button].hole.push(this.draw());
     this.seats[bb].hole.push(this.draw());
     this.seats[this.button].hole.push(this.draw());
     this.seats[bb].hole.push(this.draw());
     this.street = "preflop";
-    this.post(this.button, 1);
-    this.post(bb, 2);
+    this.post(this.button, this.sb);
+    this.post(bb, this.bb);
     this.currentBet = Math.max(this.seats[0].bet, this.seats[1].bet);
-    this.minRaise = 2;
+    this.minRaise = this.bb;
     this.phase = "betting";
     this.toAct = this.nextToAct(null);
     if (this.toAct === null) this.endStreet();
@@ -145,7 +164,7 @@ export class Game {
       seat.lastAction = "";
     }
     this.currentBet = 0;
-    this.minRaise = 2;
+    this.minRaise = this.bb;
     const actors = this.seats.filter((seat) => !seat.folded && !seat.allIn).length;
     if (actors < 2) {
       if (this.board.length === 5) this.showdown();
@@ -200,8 +219,8 @@ export class Game {
       seat.acted = true;
       this.say(
         index,
-        seat.allIn ? `オールインでコール（${chipsToBb(seat.bet)}BB）` : `${chipsToBb(pay)}BB をコール`,
-        seat.allIn ? `オールイン ${chipsToBb(seat.bet)} BB` : "コール",
+        seat.allIn ? `オールインでコール ${this.amount(seat.bet)}` : `${this.amount(pay)} をコール`,
+        seat.allIn ? `オールイン ${this.amount(seat.bet)}` : "コール",
       );
     } else {
       if (legal.minTo === null || legal.maxTo === null) throw new Error("cannot raise");
@@ -218,11 +237,11 @@ export class Game {
       }
       this.currentBet = Math.max(this.currentBet, seat.bet);
       seat.acted = true;
-      const size = `${chipsToBb(to)}BB`;
+      const size = this.amount(to);
       this.say(
         index,
-        seat.allIn ? `オールイン（${size}）` : opening ? `${size} をベット` : `${size} にレイズ`,
-        `${seat.allIn ? "オールイン" : opening ? "ベット" : "レイズ"} ${chipsToBb(to)} BB`,
+        seat.allIn ? `オールイン ${size}` : opening ? `${size} をベット` : `${size} にレイズ`,
+        `${seat.allIn ? "オールイン" : opening ? "ベット" : "レイズ"} ${size}`,
       );
     }
 
@@ -240,6 +259,10 @@ export class Game {
     return this.potShown() + this.seats[0].stack + this.seats[1].stack;
   }
 
+  private amount(chips: number): string {
+    return amountText(chips, this.bb);
+  }
+
   private draw(): Card {
     const next = this.deck.pop();
     if (!next) throw new Error("deck empty");
@@ -251,7 +274,7 @@ export class Game {
     const pay = Math.min(amount, seat.stack);
     seat.stack -= pay;
     seat.bet += pay;
-    seat.lastAction = `ブラインド ${chipsToBb(pay)} BB`;
+    seat.lastAction = `ブラインド ${this.amount(pay)}`;
     if (seat.stack === 0) seat.allIn = true;
   }
 
@@ -322,8 +345,9 @@ export class Game {
     this.seats[winner].stack += amount;
     this.pot = 0;
     this.winner = winner;
+    this.potWon = amount;
     this.revealCpu = false;
-    this.pushLog(`${winner === 0 ? "あなた" : "CPU"}が ${chipsToBb(amount)}BB を獲得`);
+    this.pushLog(`${winner === 0 ? "あなた" : "CPU"}が ${this.amount(amount)} を獲得`);
     this.finishHand();
   }
 
@@ -343,7 +367,8 @@ export class Game {
     this.seats[winner].stack += amount;
     this.pot = 0;
     this.winner = winner;
-    this.pushLog(`${winner === 0 ? "あなた" : "CPU"}が ${chipsToBb(amount)}BB を獲得`);
+    this.potWon = amount;
+    this.pushLog(`${winner === 0 ? "あなた" : "CPU"}が ${this.amount(amount)} を獲得`);
     this.finishHand();
   }
 
@@ -355,6 +380,7 @@ export class Game {
     this.seats[bb].stack += half + rem;
     this.pot = 0;
     this.winner = "split";
+    this.potWon = half + rem;
     this.pushLog("ポットを分割");
     this.finishHand();
   }
