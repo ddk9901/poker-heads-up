@@ -1,9 +1,13 @@
 import { cardText, chipText, type Card } from "./cards";
 import { durationText, summarize, type HandRecord, type MatchRecord } from "./match-record";
-import { clearMatches, loadHands, loadMatches } from "./match-store";
+import { clearMatches, importData, loadAll } from "./match-store";
+import { exportText, ImportError, parseImport } from "./transfer";
 
 const dateText = (ms: number) =>
   new Date(ms).toLocaleString("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** Imported files are not trusted to contain only what this page would have written. */
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const cardsText = (cards: Card[]) => cards.map(cardText).join(" ");
 
@@ -15,7 +19,7 @@ function resultHtml(match: MatchRecord, liveId: string | null): string {
   return match.id === liveId ? "対戦中" : "中断";
 }
 
-function listHtml(matches: MatchRecord[], saved: boolean, liveId: string | null): string {
+function listHtml(matches: MatchRecord[], saved: boolean, liveId: string | null, message: string): string {
   const { wins, losses, winRate, averageMs } = summarize(matches);
   const totals =
     winRate === null || averageMs === null
@@ -32,6 +36,7 @@ function listHtml(matches: MatchRecord[], saved: boolean, liveId: string | null)
   return `
     <header><h2>対戦履歴</h2><button type="button" data-close>閉じる</button></header>
     <p>${totals}</p>
+    ${message ? `<p class="history-message" role="status">${message}</p>` : ""}
     ${
       matches.length
         ? `<div class="history-scroll"><table>
@@ -41,8 +46,13 @@ function listHtml(matches: MatchRecord[], saved: boolean, liveId: string | null)
         : `<p>まだ記録がありません。1ハンド終わるごとに記録されます。</p>`
     }
     <footer>
-      <small>${saved ? "このブラウザの中だけに保存されます。" : "このブラウザでは保存できないため、ページを閉じると消えます。"}${liveId ? " 対戦中は消せません。" : ""}</small>
-      <button type="button" data-clear ${matches.length && !liveId ? "" : "disabled"}>履歴をすべて消す</button>
+      <small>${saved ? "このブラウザの中だけに保存されます。" : "このブラウザでは保存できないため、ページを閉じると消えます。"}${liveId ? " 対戦中は読み込みと消去ができません。" : ""}</small>
+      <div class="history-actions">
+        <button type="button" data-export>書き出す</button>
+        <button type="button" data-import ${liveId ? "disabled" : ""}>読み込む</button>
+        <button type="button" data-clear ${matches.length && !liveId ? "" : "disabled"}>履歴をすべて消す</button>
+      </div>
+      <input type="file" accept=".json,application/json" aria-label="読み込むファイル" hidden />
     </footer>`;
 }
 
@@ -57,7 +67,7 @@ function handHtml(hand: HandRecord): string {
         <dt>ボード</dt><dd>${hand.board.length ? cardsText(hand.board) : "なし"}</dd>
         <dt>終了後</dt><dd>あなた ${chipText(hand.stacks[0])} / CPU ${chipText(hand.stacks[1])}</dd>
       </dl>
-      <ol>${hand.lines.map((line) => `<li>${line}</li>`).join("")}</ol>
+      <ol>${hand.lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ol>
     </details>`;
 }
 
@@ -71,30 +81,70 @@ function matchHtml(match: MatchRecord, hands: HandRecord[], liveId: string | nul
 
 export type HistoryDialog = { open: () => void; isOpen: () => boolean };
 
+function download(name: string, content: string): void {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([content], { type: "application/json" }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}
+
+async function exportFile(): Promise<void> {
+  const { matches, hands, baselines } = await loadAll();
+  const now = new Date();
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  download(`poker-history-${day}.json`, exportText({ matches, hands, baselines }, now));
+}
+
+/** Import a file and say what happened. */
+async function importFile(file: File): Promise<string> {
+  try {
+    const added = await importData(parseImport(await file.text()));
+    if (added.hands.length + added.matches.length + Object.keys(added.baselines).length === 0) {
+      return "このファイルの記録は、すべて読み込み済みです。";
+    }
+    const matches = new Set(added.hands.map((h) => h.matchId)).size;
+    return `${matches}対戦・${added.hands.length}ハンドを追加し、プレイ傾向を計算し直しました。`;
+  } catch (error) {
+    const reason = error instanceof ImportError ? error.message : "保存できませんでした。空き容量を確認してください。";
+    return `読み込めませんでした。${reason}`;
+  }
+}
+
 /** Lives outside the game's root, whose content is replaced on every render. */
-export function createHistoryDialog(liveMatchId: () => string | null): HistoryDialog {
+export function createHistoryDialog(liveMatchId: () => string | null, onChange: () => Promise<void>): HistoryDialog {
   const dialog = document.createElement("dialog");
   dialog.className = "history";
   dialog.setAttribute("aria-label", "対戦履歴");
   document.body.append(dialog);
 
-  const showList = async () => {
-    const { matches, saved } = await loadMatches();
-    dialog.innerHTML = listHtml(matches, saved, liveMatchId());
+  const showList = async (message = "") => {
+    const { matches, hands, saved } = await loadAll();
+    dialog.innerHTML = listHtml(matches, saved, liveMatchId(), message);
     for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-match]")) {
       const match = matches.find((m) => m.id === button.dataset.match);
-      if (match) button.addEventListener("click", () => void showMatch(match));
+      if (match) button.addEventListener("click", () => showMatch(match, hands.filter((h) => h.matchId === match.id)));
     }
     dialog.querySelector("[data-clear]")?.addEventListener("click", async () => {
-      if (!window.confirm("対戦履歴をすべて消しますか？元に戻せません。")) return;
+      if (!window.confirm("対戦履歴と、そこから計算したプレイ傾向をすべて消しますか？元に戻せません。")) return;
       await clearMatches().catch(() => undefined);
+      await onChange();
       await showList();
+    });
+    dialog.querySelector("[data-export]")?.addEventListener("click", () => void exportFile());
+    const input = dialog.querySelector<HTMLInputElement>("input[type=file]");
+    dialog.querySelector("[data-import]")?.addEventListener("click", () => input?.click());
+    input?.addEventListener("change", async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const message = await importFile(file);
+      await onChange();
+      await showList(message);
     });
     dialog.querySelector("[data-close]")?.addEventListener("click", () => dialog.close());
   };
 
-  const showMatch = async (match: MatchRecord) => {
-    const hands = await loadHands(match.id);
+  const showMatch = (match: MatchRecord, hands: HandRecord[]) => {
     dialog.innerHTML = matchHtml(match, hands, liveMatchId());
     dialog.querySelector("[data-back]")?.addEventListener("click", () => void showList());
     dialog.querySelector("[data-close]")?.addEventListener("click", () => dialog.close());

@@ -1,10 +1,33 @@
+import { newId } from "./match-record";
+import { migrate } from "./replay";
+import { emptyTendencies } from "./tendencies";
+
 /** This browser's IndexedDB, shared by the player's record and the match history. */
 const DB_NAME = "poker-heads-up";
-const VERSION = 2;
+const VERSION = 3;
+
+/** Key in the profile store of tendencies that do not come from a recorded hand. */
+export const BASELINES_KEY = "baselines";
 
 export type StoreName = "profile" | "matches" | "hands";
 
 let opening: Promise<IDBDatabase> | null = null;
+
+/** Version 3: hands can be replayed, and tendencies are worked out from them. */
+function linkTendenciesToHands(tx: IDBTransaction): void {
+  const profile = tx.objectStore("profile");
+  const hands = tx.objectStore("hands");
+  const matches = tx.objectStore("matches").getAll();
+  const oldHands = hands.getAll();
+  const total = profile.get("tendencies");
+  // Requests finish in order, so the other two are ready as well.
+  total.onsuccess = () => {
+    const updated = migrate(matches.result, oldHands.result, { ...emptyTendencies(), ...total.result });
+    for (const hand of updated.hands) hands.put(hand);
+    profile.put({ [newId()]: updated.baseline }, BASELINES_KEY);
+    profile.delete("tendencies");
+  };
+}
 
 function open(): Promise<IDBDatabase> {
   opening ??= new Promise((resolve, reject) => {
@@ -16,6 +39,7 @@ function open(): Promise<IDBDatabase> {
         db.createObjectStore("matches", { keyPath: "id" });
         db.createObjectStore("hands", { keyPath: ["matchId", "number"] });
       }
+      if (event.oldVersion < 3) linkTendenciesToHands(request.transaction!);
     };
     request.onsuccess = () => {
       const db = request.result;

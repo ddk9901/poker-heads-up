@@ -25,6 +25,9 @@ export type PlayerAction =
   | { kind: "call" }
   | { kind: "raiseTo"; to: number };
 
+/** An action as recorded for the match history. */
+export type HandAction = PlayerAction & { seat: SeatIndex };
+
 export type Legal = {
   fold: boolean;
   check: boolean;
@@ -60,6 +63,8 @@ export class Game {
   log: string[] = [];
   /** The current hand's part of the log, complete even when `log` drops old lines. */
   handLog: string[] = [];
+  /** The current hand's actions, in order. */
+  handActions: HandAction[] = [];
   history: StackHistory = [];
 
   constructor() {
@@ -111,6 +116,7 @@ export class Game {
     this.level = level;
     this.handNumber += 1;
     this.handLog = [];
+    this.handActions = [];
     this.button = (1 - this.button) as SeatIndex;
     this.pot = 0;
     this.board = [];
@@ -209,6 +215,7 @@ export class Game {
       if (!legal.fold) throw new Error("cannot fold");
       seat.folded = true;
       seat.acted = true;
+      this.handActions.push({ seat: index, ...action });
       this.say(index, "フォールド", "フォールド");
       this.endStreet();
       return;
@@ -251,6 +258,7 @@ export class Game {
       );
     }
 
+    this.handActions.push({ seat: index, ...action });
     if (this.phase !== "betting") return;
     const next = this.nextToAct(index);
     if (next === null) this.endStreet();

@@ -1,5 +1,6 @@
 import type { Card } from "./cards";
 import type { Game, Winner } from "./game";
+import type { HandPlay } from "./replay";
 
 export type MatchRecord = {
   id: string;
@@ -27,7 +28,13 @@ export type HandRecord = {
   /** Stacks after the hand: player, CPU. */
   stacks: [number, number];
   lines: string[];
+  /** Null if the hand cannot be replayed. */
+  play: HandPlay | null;
+  /** Set when the player cleared their tendencies: shown in the history, but not counted. */
+  ignored?: true;
 };
+
+export const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export function recordHand(game: Game, matchId: string): HandRecord {
   const after = game.history[game.history.length - 1]!;
@@ -42,6 +49,7 @@ export function recordHand(game: Game, matchId: string): HandRecord {
     change: after[0] - before[0],
     stacks: [after[0], after[1]],
     lines: game.handLog.slice(),
+    play: { button: game.button, sb: game.sb, actions: game.handActions.slice() },
   };
 }
 

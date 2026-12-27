@@ -5,9 +5,10 @@ import { cpuAction } from "./cpu";
 import { rankBest } from "./eval";
 import { Game, type PlayerAction, type SeatIndex } from "./game";
 import { createHistoryDialog } from "./history-dialog";
-import { matchResult, recordHand } from "./match-record";
-import { saveHand } from "./match-store";
-import { clearTendencies, loadProfile, saveAdapt, saveObservation } from "./profile";
+import { matchResult, newId, recordHand } from "./match-record";
+import { clearTendencies, loadTendencies, saveHand } from "./match-store";
+import { loadAdapt, saveAdapt } from "./profile";
+import { observeHand } from "./replay";
 import { addTendencies, emptyTendencies, NO_READS, observe, readsFrom } from "./tendencies";
 import { tendenciesHtml } from "./tendencies-panel";
 
@@ -40,7 +41,10 @@ export function mount(root: Element): void {
   /** Identity of the current match in the history. */
   let match = { id: "", startedAt: 0 };
   let recordedHand = 0;
+  /** From finished hands, and from the hand being played. */
   let tendencies = emptyTendencies();
+  let handTendencies = emptyTendencies();
+  const allTendencies = () => addTendencies(tendencies, handTendencies);
   let adapt = true;
   let tendenciesOpen = false;
   /** False once the browser refuses to store the record; play continues from memory. */
@@ -63,7 +67,13 @@ export function mount(root: Element): void {
 
   const matchLive = () => game.phase === "betting" || game.phase === "between" || game.phase === "hand_over";
 
-  const history = createHistoryDialog(() => (matchLive() ? match.id : null));
+  const history = createHistoryDialog(
+    () => (matchLive() ? match.id : null),
+    async () => {
+      tendencies = await loadTendencies();
+      render();
+    },
+  );
 
   const render = () => {
     const heroTurn = !busy && game.phase === "betting" && game.toAct === 0;
@@ -126,7 +136,7 @@ export function mount(root: Element): void {
             <p>先にスタックが 0 になった方が負けです。チップの合計は ${chipText(game.startChips * 2)}。</p>
           </div>
           ${chartHtml(game.history, chartHover, chartTableOpen)}
-          ${tendenciesHtml(tendencies, adapt, profileSaved, tendenciesOpen)}
+          ${tendenciesHtml(allTendencies(), adapt, profileSaved, tendenciesOpen)}
           <div class="log-head">
             <h2>アクション</h2>
             <button type="button" id="resign" ${game.phase === "idle" ? "disabled" : ""}>最初から</button>
@@ -202,8 +212,9 @@ export function mount(root: Element): void {
       document.querySelector<HTMLElement>("#adapt")?.focus();
     });
     document.querySelector("#clear-tendencies")?.addEventListener("click", () => {
-      if (!window.confirm("これまでのプレイ傾向の記録をすべて消しますか？元に戻せません。")) return;
+      if (!window.confirm("これまでのプレイ傾向の記録をすべて消しますか？元に戻せません。対戦履歴は残ります。")) return;
       tendencies = emptyTendencies();
+      handTendencies = emptyTendencies();
       persist(clearTendencies());
       render();
     });
@@ -243,8 +254,7 @@ export function mount(root: Element): void {
     if (busy || game.phase !== "betting" || game.toAct !== 0) return;
     const seen = observe(game, action);
     game.act(0, action);
-    tendencies = addTendencies(tendencies, seen);
-    persist(saveObservation(seen));
+    handTendencies = addTendencies(handTendencies, seen);
     await advance();
   };
 
@@ -258,8 +268,9 @@ export function mount(root: Element): void {
     matchId += 1;
     thinking = false;
     elapsedMs = 0;
-    match = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, startedAt: Date.now() };
+    match = { id: newId(), startedAt: Date.now() };
     recordedHand = 0;
+    handTendencies = emptyTendencies();
     chartHover = null;
     game.startMatch(stackBb);
     dealHand();
@@ -292,7 +303,10 @@ export function mount(root: Element): void {
       hands: game.handNumber,
       result: matchResult(game),
     };
-    persist(saveHand(summary, recordHand(game, match.id)));
+    const hand = recordHand(game, match.id);
+    tendencies = addTendencies(tendencies, observeHand(hand) ?? emptyTendencies());
+    handTendencies = emptyTendencies();
+    persist(saveHand(summary, hand));
   };
 
   const runAuto = async (id: number) => {
@@ -304,7 +318,7 @@ export function mount(root: Element): void {
         render();
         await sleep(520);
         if (id !== matchId) return;
-        game.act(1, cpuAction(game, adapt ? readsFrom(tendencies) : NO_READS));
+        game.act(1, cpuAction(game, adapt ? readsFrom(allTendencies()) : NO_READS));
         thinking = false;
         continue;
       }
@@ -393,11 +407,11 @@ export function mount(root: Element): void {
   }, 250);
 
   render();
-  loadProfile().then(
-    (profile) => {
+  Promise.all([loadAdapt(), loadTendencies()]).then(
+    ([savedAdapt, savedTendencies]) => {
       // Anything played while loading is already counted in memory.
-      tendencies = addTendencies(profile.tendencies, tendencies);
-      adapt = profile.adapt;
+      tendencies = addTendencies(savedTendencies, tendencies);
+      adapt = savedAdapt;
       render();
     },
     () => {
