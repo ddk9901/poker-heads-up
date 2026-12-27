@@ -10,6 +10,8 @@ const STREET: Record<string, string> = {
   river: "リバー",
 };
 
+const DEALER_MOVE_MS = 650;
+
 export function mount(root: Element): void {
   const game = new Game();
   let stackBb = 100;
@@ -18,6 +20,8 @@ export function mount(root: Element): void {
   let sliderValue = 4;
   /** Bumped on every new match so async work from an abandoned match can stop itself. */
   let matchId = 0;
+  /** When the dealer button last changed sides (performance.now), or null if it should not animate. */
+  let dealerMovedAt: number | null = null;
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -78,8 +82,34 @@ export function mount(root: Element): void {
       </div>
     `;
     bind();
+    animateDealer();
     const log = document.querySelector("#log");
     if (log) log.scrollTop = log.scrollHeight;
+  };
+
+  /** Slide the dealer button over from the other seat. Renders replace the DOM, so resume mid-way if needed. */
+  const animateDealer = () => {
+    if (dealerMovedAt === null) return;
+    const elapsed = performance.now() - dealerMovedAt;
+    const dealer = document.querySelector(".dealer");
+    const from = document.querySelector(".dealer-slot:empty");
+    if (!dealer || !from || elapsed >= DEALER_MOVE_MS) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const a = from.getBoundingClientRect();
+    const b = dealer.getBoundingClientRect();
+    const animation = dealer.animate(
+      [{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)` }, { transform: "none" }],
+      { duration: DEALER_MOVE_MS, easing: "ease-in-out" },
+    );
+    animation.currentTime = elapsed;
+  };
+
+  const setRaise = (to: number) => {
+    sliderValue = to;
+    const slider = document.querySelector<HTMLInputElement>("#slider");
+    if (slider) slider.value = String(to);
+    const label = document.querySelector("#aggressive");
+    if (label) label.textContent = raiseLabel(game, to);
   };
 
   const bind = () => {
@@ -114,9 +144,7 @@ export function mount(root: Element): void {
       void act({ kind: "raiseTo", to: sliderValue });
     });
     document.querySelector("#slider")?.addEventListener("input", (event) => {
-      sliderValue = Number((event.target as HTMLInputElement).value);
-      const label = document.querySelector("#aggressive");
-      if (label) label.textContent = raiseLabel(game, sliderValue);
+      setRaise(Number((event.target as HTMLInputElement).value));
     });
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-size]")) {
       button.addEventListener("click", (event) => {
@@ -124,11 +152,7 @@ export function mount(root: Element): void {
         if (event.detail > 0) button.blur();
         const legal = game.legal(0);
         if (legal.minTo == null || legal.maxTo == null) return;
-        sliderValue = presetTo(game, button.dataset.size ?? "", legal.minTo, legal.maxTo);
-        const slider = document.querySelector("#slider") as HTMLInputElement | null;
-        if (slider) slider.value = String(sliderValue);
-        const label = document.querySelector("#aggressive");
-        if (label) label.textContent = raiseLabel(game, sliderValue);
+        setRaise(presetTo(game, button.dataset.size ?? "", legal.minTo, legal.maxTo));
       });
     }
   };
@@ -141,6 +165,8 @@ export function mount(root: Element): void {
 
   const beginHand = () => {
     game.startHand();
+    sliderValue = 0; // render() raises this to the minimum on the player's first turn
+    dealerMovedAt = game.handNumber > 1 ? performance.now() : null;
     void advance();
   };
 
@@ -201,6 +227,12 @@ export function mount(root: Element): void {
       event.preventDefault();
       const legal = game.legal(0);
       if (legal.check || legal.call > 0) void act(legal.check ? { kind: "check" } : { kind: "call" });
+    } else if (key === "arrowleft" || key === "arrowright") {
+      const legal = game.legal(0);
+      if (legal.minTo == null || legal.maxTo == null) return;
+      event.preventDefault();
+      const to = sliderValue + (key === "arrowleft" ? -1 : 1);
+      setRaise(Math.min(legal.maxTo, Math.max(legal.minTo, to)));
     } else if (key === "enter") {
       // Let a focused button handle Enter itself.
       if (event.target instanceof HTMLButtonElement) return;
@@ -230,7 +262,7 @@ function streetLabel(game: Game): string {
 }
 
 function hint(game: Game, legal: ReturnType<Game["legal"]> | null): string {
-  if (game.phase === "idle") return "初期スタックを決めて対戦を始めてください。F フォールド、C チェック / コール、Enter でベット。";
+  if (game.phase === "idle") return "初期スタックを決めて対戦を始めてください。F フォールド、C チェック / コール、←→ で 0.5BB ずつ調整、Enter でベット。";
   if (game.phase === "hand_over") return "「次のハンド」で続行します。ボタンは毎ハンド交代します。";
   if (game.phase === "match_over") return game.seats[0].stack > 0 ? "CPUのスタックが0になりました。" : "あなたのスタックが0になりました。";
   if (game.phase === "between" || (game.phase === "betting" && game.toAct === 1)) return "CPUが考えています。";
@@ -265,6 +297,8 @@ function seatHtml(game: Game, index: SeatIndex, thinking: boolean): string {
   return `
     <div class="seat ${you ? "hero" : "cpu"} ${won ? "won" : ""} ${folded ? "folded" : ""} ${thinking && !you ? "thinking" : ""}">
       <div class="holes">${holes}</div>
+      ${seat.lastAction ? `<div class="action-tag ${/\d/.test(seat.lastAction) ? "sized" : ""}">${seat.lastAction}</div>` : ""}
+      <div class="dealer-slot">${game.phase !== "idle" && game.button === index ? `<div class="dealer" role="img" aria-label="ディーラーボタン">D</div>` : ""}</div>
       <div class="meta">
         <div class="who">
           <strong>${you ? "あなた" : "CPU"}</strong>
@@ -272,8 +306,6 @@ function seatHtml(game: Game, index: SeatIndex, thinking: boolean): string {
           ${seat.allIn ? `<em>オールイン</em>` : ""}
         </div>
         <div class="stack">${chipsToBb(seat.stack)} BB</div>
-        ${seat.bet > 0 ? `<div class="bet">ベット ${chipsToBb(seat.bet)} BB</div>` : ""}
-        ${!you && game.cpuSays && game.phase === "betting" ? `<div class="says">${game.cpuSays}</div>` : ""}
         ${made ? `<div class="made">${made}</div>` : ""}
       </div>
     </div>

@@ -108,6 +108,22 @@ describe("heads-up no-limit", () => {
     expect(hero.maxTo).toBeNull();
   });
 
+  it("exposes each seat's latest action size until the next street", () => {
+    const game = new Game();
+    game.startMatch(100);
+    game.startHand(deckFromDealOrder("Ah 2c Kh 7d As Kd 2h 9c 3s"));
+    expect(game.seats.map((s) => s.lastAction)).toEqual(["ブラインド 0.5 BB", "ブラインド 1 BB"]);
+    game.act(0, { kind: "raiseTo", to: 5 });
+    game.act(1, { kind: "raiseTo", to: 15 });
+    expect(game.seats.map((s) => s.lastAction)).toEqual(["レイズ 2.5 BB", "レイズ 7.5 BB"]);
+    game.act(0, { kind: "call" });
+    expect(game.seats[0].lastAction).toBe("コール");
+    game.dealNext();
+    expect(game.seats.map((s) => s.lastAction)).toEqual(["", ""]);
+    game.act(1, { kind: "raiseTo", to: 10 });
+    expect(game.seats[1].lastAction).toBe("ベット 5 BB");
+  });
+
   it("reopens action after a full raise", () => {
     const game = new Game();
     game.startMatch(100);

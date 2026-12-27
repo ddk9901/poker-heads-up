@@ -101,6 +101,7 @@ main { padding: 12px 28px 28px; }
 }
 
 .seat {
+  position: relative;
   display: flex;
   gap: 14px;
   align-items: center;
@@ -161,13 +162,41 @@ main { padding: 12px 28px 28px; }
   font-size: 12px;
 }
 .stack { font-size: 22px; font-variant-numeric: tabular-nums; }
-.bet, .says {
-  width: fit-content;
-  margin-top: 4px;
-  padding: 3px 8px;
+.action-tag {
+  position: absolute;
+  left: 12px;
+  padding: 4px 12px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.28);
-  font-size: 13px;
+  background: #1b120c;
+  font-size: 15px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.action-tag.sized { color: var(--gold); font-size: 18px; font-weight: 650; }
+.cpu .action-tag { top: calc(100% + 8px); }
+.hero .action-tag { bottom: calc(100% + 8px); }
+
+.dealer-slot {
+  position: absolute;
+  top: calc(50% - 18px);
+  width: 36px;
+  height: 36px;
+}
+.cpu .dealer-slot { left: calc(100% + 14px); }
+.hero .dealer-slot { right: calc(100% + 14px); }
+.dealer {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 3px solid var(--gold);
+  background: #f7f3ea;
+  color: #1b1b1b;
+  font-weight: 700;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.4);
 }
 .made { font-size: 13px; }
 
@@ -184,10 +213,12 @@ main { padding: 12px 28px 28px; }
 .pot span { color: var(--gold); font-size: 12px; letter-spacing: 0.08em; }
 .pot strong { font-size: 28px; font-variant-numeric: tabular-nums; }
 .street { margin: 8px 0 0; font-size: 13px; }
+.board { justify-content: center; }
 .empty { color: rgba(255, 255, 255, 0.7); }
 
 .banner {
   position: absolute;
+  z-index: 2;
   left: 50%;
   top: 46%;
   transform: translate(-50%, -50%);
@@ -264,6 +295,9 @@ aside {
   aside { grid-column: 1; grid-row: auto; border-left: 0; border-top: 1px solid #3a2c24; }
   #log { max-height: 240px; }
   header { flex-direction: column; align-items: start; }
-  .felt { border-radius: 28px; padding: 18px; min-height: 480px; }
+  .felt { border-radius: 28px; padding: 18px; min-height: 480px; gap: 48px; }
   .card { width: 48px; height: 68px; }
+  .cpu .dealer-slot { top: auto; bottom: -18px; left: auto; right: -8px; }
+  .hero .dealer-slot { top: -18px; right: auto; left: -8px; }
+  .hero .action-tag { left: 36px; }
 }

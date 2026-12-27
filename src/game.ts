@@ -13,6 +13,8 @@ export type Seat = {
   folded: boolean;
   allIn: boolean;
   acted: boolean;
+  /** Latest action this street, for display beside the hole cards. */
+  lastAction: string;
 };
 
 export type PlayerAction =
@@ -30,7 +32,7 @@ export type Legal = {
 };
 
 function emptySeat(stack: number): Seat {
-  return { stack, hole: [], bet: 0, folded: false, allIn: false, acted: false };
+  return { stack, hole: [], bet: 0, folded: false, allIn: false, acted: false, lastAction: "" };
 }
 
 export class Game {
@@ -49,7 +51,6 @@ export class Game {
   winner: Winner = null;
   revealCpu = false;
   handNames: [string, string] = ["", ""];
-  cpuSays = "";
   log: string[] = [];
 
   constructor() {
@@ -76,7 +77,6 @@ export class Game {
     this.winner = null;
     this.revealCpu = false;
     this.handNames = ["", ""];
-    this.cpuSays = "";
     this.log = [];
     this.seats = [emptySeat(chips), emptySeat(chips)];
   }
@@ -94,7 +94,6 @@ export class Game {
     this.winner = null;
     this.revealCpu = false;
     this.handNames = ["", ""];
-    this.cpuSays = "";
     this.deck = presetDeck ? presetDeck.slice() : freshDeck();
     for (const seat of this.seats) {
       seat.hole = [];
@@ -102,6 +101,7 @@ export class Game {
       seat.folded = false;
       seat.allIn = false;
       seat.acted = false;
+      seat.lastAction = "";
     }
     const bb = (1 - this.button) as SeatIndex;
     this.pushLog(`— ハンド ${this.handNumber} —`);
@@ -140,8 +140,10 @@ export class Game {
     } else {
       throw new Error("no more streets");
     }
-    this.cpuSays = "";
-    for (const seat of this.seats) seat.acted = false;
+    for (const seat of this.seats) {
+      seat.acted = false;
+      seat.lastAction = "";
+    }
     this.currentBet = 0;
     this.minRaise = 2;
     const actors = this.seats.filter((seat) => !seat.folded && !seat.allIn).length;
@@ -182,7 +184,7 @@ export class Game {
       if (!legal.fold) throw new Error("cannot fold");
       seat.folded = true;
       seat.acted = true;
-      this.say(index, "フォールド");
+      this.say(index, "フォールド", "フォールド");
       this.endStreet();
       return;
     }
@@ -190,13 +192,17 @@ export class Game {
     if (action.kind === "check") {
       if (!legal.check) throw new Error("cannot check");
       seat.acted = true;
-      this.say(index, "チェック");
+      this.say(index, "チェック", "チェック");
     } else if (action.kind === "call") {
       if (legal.call <= 0) throw new Error("cannot call");
       const pay = legal.call;
       this.commit(index, seat.bet + pay);
       seat.acted = true;
-      this.say(index, seat.allIn ? `オールインでコール（${chipsToBb(seat.bet)}BB）` : `${chipsToBb(pay)}BB をコール`);
+      this.say(
+        index,
+        seat.allIn ? `オールインでコール（${chipsToBb(seat.bet)}BB）` : `${chipsToBb(pay)}BB をコール`,
+        seat.allIn ? `オールイン ${chipsToBb(seat.bet)} BB` : "コール",
+      );
     } else {
       if (legal.minTo === null || legal.maxTo === null) throw new Error("cannot raise");
       const to = action.to;
@@ -213,7 +219,11 @@ export class Game {
       this.currentBet = Math.max(this.currentBet, seat.bet);
       seat.acted = true;
       const size = `${chipsToBb(to)}BB`;
-      this.say(index, seat.allIn ? `オールイン（${size}）` : opening ? `${size} をベット` : `${size} にレイズ`);
+      this.say(
+        index,
+        seat.allIn ? `オールイン（${size}）` : opening ? `${size} をベット` : `${size} にレイズ`,
+        `${seat.allIn ? "オールイン" : opening ? "ベット" : "レイズ"} ${chipsToBb(to)} BB`,
+      );
     }
 
     if (this.phase !== "betting") return;
@@ -241,6 +251,7 @@ export class Game {
     const pay = Math.min(amount, seat.stack);
     seat.stack -= pay;
     seat.bet += pay;
+    seat.lastAction = `ブラインド ${chipsToBb(pay)} BB`;
     if (seat.stack === 0) seat.allIn = true;
   }
 
@@ -358,10 +369,10 @@ export class Game {
     this.phase = "hand_over";
   }
 
-  private say(index: SeatIndex, text: string): void {
+  private say(index: SeatIndex, text: string, short: string): void {
     const name = index === 0 ? "あなた" : "CPU";
     this.pushLog(`${name}: ${text}`);
-    this.cpuSays = index === 1 ? text : "";
+    this.seats[index].lastAction = short;
   }
 
   private pushLog(line: string): void {
