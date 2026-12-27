@@ -1,4 +1,4 @@
-import { rankLabel, type Card } from "./cards";
+import { rankLabel, unseenCards, type Card } from "./cards";
 
 export type HandValue = { score: number; name: string };
 
@@ -112,13 +112,13 @@ export function rankBest(hand: Card[]): HandValue {
   return best!;
 }
 
-/** Win equity of hero hole cards vs one random opposing hand. Does not mutate deck. */
-export function estimateEquity(hero: Card[], board: Card[], deck: Card[], trials: number): number {
+/** Win equity of hero hole cards vs one random opposing hand, using only cards the hero can see. */
+export function estimateEquity(hero: Card[], board: Card[], trials: number): number {
   const needBoard = 5 - board.length;
   const need = 2 + needBoard;
-  if (deck.length < need || trials <= 0) return 0.5;
+  if (trials <= 0) return 0.5;
   let total = 0;
-  const pool = deck.slice();
+  const pool = unseenCards([...hero, ...board]);
   for (let t = 0; t < trials; t++) {
     for (let i = 0; i < need; i++) {
       const j = i + Math.floor(Math.random() * (pool.length - i));

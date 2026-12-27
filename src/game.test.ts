@@ -94,6 +94,20 @@ describe("heads-up no-limit", () => {
     expect(hero.fold).toBe(true);
   });
 
+  it("offers only call or fold against a full all-in raise", () => {
+    const game = new Game();
+    game.startMatch(100);
+    game.seats[1].stack = 40;
+    game.startHand(deckFromDealOrder("Ah 2c Kh 7d As Kd 2h 9c 3s"));
+    game.act(0, { kind: "raiseTo", to: 6 });
+    game.act(1, { kind: "raiseTo", to: 40 });
+    const hero = game.legal(0);
+    expect(hero.fold).toBe(true);
+    expect(hero.call).toBe(34);
+    expect(hero.minTo).toBeNull();
+    expect(hero.maxTo).toBeNull();
+  });
+
   it("reopens action after a full raise", () => {
     const game = new Game();
     game.startMatch(100);

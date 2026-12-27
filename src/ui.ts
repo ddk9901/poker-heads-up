@@ -16,6 +16,8 @@ export function mount(root: Element): void {
   let busy = false;
   let thinking = false;
   let sliderValue = 4;
+  /** Bumped on every new match so async work from an abandoned match can stop itself. */
+  let matchId = 0;
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -117,7 +119,9 @@ export function mount(root: Element): void {
       if (label) label.textContent = raiseLabel(game, sliderValue);
     });
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-size]")) {
-      button.addEventListener("click", () => {
+      button.addEventListener("click", (event) => {
+        // After a mouse click, release focus so Enter bets instead of re-pressing the preset.
+        if (event.detail > 0) button.blur();
         const legal = game.legal(0);
         if (legal.minTo == null || legal.maxTo == null) return;
         sliderValue = presetTo(game, button.dataset.size ?? "", legal.minTo, legal.maxTo);
@@ -131,40 +135,45 @@ export function mount(root: Element): void {
 
   const act = async (action: PlayerAction) => {
     if (busy || game.phase !== "betting" || game.toAct !== 0) return;
-    busy = true;
-    try {
-      game.act(0, action);
-      await runAuto();
-    } finally {
-      busy = false;
-      thinking = false;
-      render();
-    }
+    game.act(0, action);
+    await advance();
   };
 
   const beginHand = () => {
     game.startHand();
-    busy = true;
-    render();
-    void runAuto().finally(() => {
-      busy = false;
-      thinking = false;
-      render();
-    });
+    void advance();
   };
 
   const startMatch = () => {
+    matchId += 1;
+    thinking = false;
     game.startMatch(stackBb);
     beginHand();
   };
 
-  const runAuto = async () => {
+  /** Run CPU turns and deals until the player must act, unless the match is restarted meanwhile. */
+  const advance = async () => {
+    const id = matchId;
+    busy = true;
+    try {
+      await runAuto(id);
+    } finally {
+      if (id === matchId) {
+        busy = false;
+        thinking = false;
+        render();
+      }
+    }
+  };
+
+  const runAuto = async (id: number) => {
     let guard = 0;
     while (guard++ < 30) {
       if (game.phase === "betting" && game.toAct === 1) {
         thinking = true;
         render();
         await sleep(520);
+        if (id !== matchId) return;
         game.act(1, cpuAction(game));
         thinking = false;
         continue;
@@ -172,6 +181,7 @@ export function mount(root: Element): void {
       if (game.phase === "between") {
         render();
         await sleep(420);
+        if (id !== matchId) return;
         game.dealNext();
         continue;
       }
@@ -180,17 +190,20 @@ export function mount(root: Element): void {
   };
 
   document.addEventListener("keydown", (event) => {
-    if (event.target instanceof HTMLInputElement) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target instanceof HTMLInputElement && event.target.type !== "range") return;
     if (busy || game.phase !== "betting" || game.toAct !== 0) return;
     const key = event.key.toLowerCase();
     if (key === "f") {
       event.preventDefault();
-      void act({ kind: "fold" });
+      if (game.legal(0).fold) void act({ kind: "fold" });
     } else if (key === "c" || key === "k") {
       event.preventDefault();
       const legal = game.legal(0);
       if (legal.check || legal.call > 0) void act(legal.check ? { kind: "check" } : { kind: "call" });
     } else if (key === "enter") {
+      // Let a focused button handle Enter itself.
+      if (event.target instanceof HTMLButtonElement) return;
       const legal = game.legal(0);
       if (legal.minTo == null) return;
       event.preventDefault();

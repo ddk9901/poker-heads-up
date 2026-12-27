@@ -43,7 +43,6 @@ export class Game {
   deck: Card[] = [];
   pot = 0;
   currentBet = 0;
-  lastFullBet = 0;
   minRaise = 2;
   handNumber = 0;
   startChips = 0;
@@ -73,7 +72,6 @@ export class Game {
     this.phase = "idle";
     this.toAct = null;
     this.currentBet = 0;
-    this.lastFullBet = 0;
     this.minRaise = 2;
     this.winner = null;
     this.revealCpu = false;
@@ -116,7 +114,6 @@ export class Game {
     this.post(this.button, 1);
     this.post(bb, 2);
     this.currentBet = Math.max(this.seats[0].bet, this.seats[1].bet);
-    this.lastFullBet = this.currentBet;
     this.minRaise = 2;
     this.phase = "betting";
     this.toAct = this.nextToAct(null);
@@ -146,7 +143,6 @@ export class Game {
     this.cpuSays = "";
     for (const seat of this.seats) seat.acted = false;
     this.currentBet = 0;
-    this.lastFullBet = 0;
     this.minRaise = 2;
     const actors = this.seats.filter((seat) => !seat.folded && !seat.allIn).length;
     if (actors < 2) {
@@ -211,7 +207,6 @@ export class Game {
       this.commit(index, to);
       if (full) {
         this.minRaise = increment;
-        this.lastFullBet = to;
         const other = this.seats[(1 - index) as SeatIndex];
         if (!other.folded && !other.allIn) other.acted = false;
       }
@@ -262,10 +257,8 @@ export class Game {
     const seat = this.seats[index];
     if (seat.folded || seat.allIn) return false;
     if (seat.bet + seat.stack <= this.currentBet) return false;
-    const other = this.seats[(1 - index) as SeatIndex];
-    const increment = this.currentBet - this.lastFullBet;
-    if (seat.acted && other.allIn && increment > 0 && increment < this.minRaise) return false;
-    return true;
+    // Heads-up, nobody is left to respond to a raise once the opponent is all-in.
+    return !this.seats[(1 - index) as SeatIndex].allIn;
   }
 
   private needsAction(index: SeatIndex): boolean {

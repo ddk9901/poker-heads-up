@@ -44,6 +44,11 @@ export function freshDeck(): Card[] {
   return deck;
 }
 
+/** Every card not in `known`, i.e. what a player who sees only `known` must consider possible. */
+export function unseenCards(known: Card[]): Card[] {
+  return freshDeck().filter((c) => !known.some((k) => k.r === c.r && k.s === c.s));
+}
+
 /** Chips are half-big-blinds: 2 chips = 1 BB, 1 chip = SB. */
 export function chipsToBb(chips: number): string {
   const bb = chips / 2;

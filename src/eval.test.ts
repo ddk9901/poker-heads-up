@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { card, cards } from "./cards";
-import { rankBest, rankFive } from "./eval";
+import { card, cards, unseenCards } from "./cards";
+import { estimateEquity, rankBest, rankFive } from "./eval";
 
 describe("hand evaluator", () => {
   it("ranks categories and kickers", () => {
@@ -38,6 +38,18 @@ describe("hand evaluator", () => {
     const cpu = rankBest([...cards("3c 8d"), ...board]);
     expect(hero.score).toBe(cpu.score);
     expect(hero.name).toContain("ストレート");
+  });
+
+  it("treats every card the player cannot see as possible", () => {
+    const known = cards("Ah Kd 2c 7s 9h");
+    const unseen = unseenCards(known);
+    expect(unseen).toHaveLength(47);
+    for (const c of known) expect(unseen).not.toContainEqual(c);
+  });
+
+  it("estimates equity from hole cards and board", () => {
+    expect(estimateEquity(cards("As Ks"), cards("Qs Js Ts"), 50)).toBe(1);
+    expect(estimateEquity(cards("2c 7d"), cards("As Ks Qs Js Ts"), 50)).toBe(0.5);
   });
 
   it("rejects a bogus card", () => {

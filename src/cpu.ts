@@ -80,7 +80,7 @@ function preflop(game: Game, legal: Legal, a: Card, b: Card): PlayerAction {
 }
 
 function postflop(game: Game, legal: Legal): PlayerAction {
-  const equity = estimateEquity(game.seats[1].hole, game.board, game.deck, 220);
+  const equity = estimateEquity(game.seats[1].hole, game.board, 220);
   const strength = Math.min(0.97, Math.max(0.03, equity + (Math.random() - 0.5) * 0.08));
   const pot = Math.max(1, game.potShown());
   const toCall = legal.call;
@@ -97,7 +97,7 @@ function postflop(game: Game, legal: Legal): PlayerAction {
     if (strength >= 0.8) return raiseTo(legal, committed);
     if (strength >= 0.67 && Math.random() < 0.7) return raiseTo(legal, potTarget(game, 0.75));
     if (strength + 0.04 >= odds) return { kind: "call" };
-    if (strength >= 0.33 && inPosition && Math.random() < 0.14) return raiseTo(legal, potTarget(game, 0.66));
+    if (legal.minTo != null && strength >= 0.33 && inPosition && Math.random() < 0.14) return raiseTo(legal, potTarget(game, 0.66));
     if (legal.fold) return { kind: "fold" };
     return fallback(legal);
   }
