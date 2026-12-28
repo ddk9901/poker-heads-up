@@ -77,9 +77,11 @@ export function readsFrom(t: Tendencies): Reads {
 /** Smallest difference worth telling the player about. */
 const NOTABLE = 0.05;
 
-/** The CPU's current adjustments in words. Mirrors how cpu.ts uses the reads. */
+/** The CPU's current adjustments in words. Mirrors how cpu.ts and range.ts use the reads. */
 export function adjustments(reads: Reads): string[] {
   const lines: string[] = [];
+  if (reads.openRaise > NOTABLE) lines.push("レイズに弱い手も多いとみて、コールを広げる");
+  if (reads.openRaise < -NOTABLE) lines.push("レイズは強い手とみて、コールを絞る");
   if (reads.foldPreflop > NOTABLE) lines.push("プリフロップの再レイズを増やす");
   if (reads.foldPostflop > NOTABLE) lines.push("ブラフを増やす");
   if (reads.foldPostflop < -NOTABLE) lines.push("ブラフを減らし、強い手で大きく賭ける");

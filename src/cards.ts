@@ -45,11 +45,6 @@ export function freshDeck(): Card[] {
   return deck;
 }
 
-/** Every card not in `known`, i.e. what a player who sees only `known` must consider possible. */
-export function unseenCards(known: Card[]): Card[] {
-  return freshDeck().filter((c) => !known.some((k) => k.r === c.r && k.s === c.s));
-}
-
 /** What one internal chip (the first level's small blind) is worth on screen. */
 const CHIP_VALUE = 50;
 

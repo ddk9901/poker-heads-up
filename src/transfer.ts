@@ -160,8 +160,8 @@ function readTendencies(value: unknown): Tendencies {
 
 /** One of the CPU's numbers, within limits that keep its play working and its decisions recordable. */
 function readRule(key: string, value: unknown): number {
-  if (key === "trials") return int(value, 1, 5000);
-  if (key === "noise" || key.includes("Chance")) return num(value, 0, 1);
+  if (key === "trials" || key === "runouts") return int(value, 1, 5000);
+  if (key === "noise" || key === "trust" || key.includes("Chance")) return num(value, 0, 1);
   if (/^\d+$/.test(key)) return num(value, 0, 40);
   return num(value, -100, 100);
 }

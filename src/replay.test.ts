@@ -2,10 +2,16 @@ import { describe, expect, it } from "vitest";
 import { LEVELS } from "./blinds";
 import { cards } from "./cards";
 import { cpuAction } from "./cpu";
+import { STANDARD_STYLE } from "./cpu-rules";
 import { Game, type PlayerAction } from "./game";
 import { recordHand, type HandRecord, type MatchRecord } from "./match-record";
 import { migrate, observeHand, observeHands, playFromLines } from "./replay";
-import { addTendencies, emptyTendencies, observe, type Tendencies } from "./tendencies";
+import { addTendencies, emptyTendencies, NO_READS, observe, type Tendencies } from "./tendencies";
+
+/** The CPU's usual play with rougher estimates: these tests need many hands, not good ones. */
+const quick = structuredClone(STANDARD_STYLE);
+quick.values.postflop.trials = 5;
+quick.values.range.runouts = 3;
 
 function randomAction(game: Game): PlayerAction {
   const legal = game.legal(0);
@@ -32,7 +38,7 @@ function play(matches: number, startBb: number) {
       let live = emptyTendencies();
       while (game.phase === "betting" || game.phase === "between") {
         if (game.phase === "between") game.dealNext();
-        else if (game.toAct === 1) game.act(1, cpuAction(game));
+        else if (game.toAct === 1) game.act(1, cpuAction(game, NO_READS, quick));
         else {
           const action = randomAction(game);
           live = addTendencies(live, observe(game, action));

@@ -1,8 +1,8 @@
 import type { Card } from "./cards";
 import { STANDARD_STYLE, type CpuStyle } from "./cpu-rules";
-import { estimateEquity } from "./eval";
 import type { Game, Legal, PlayerAction, Street } from "./game";
 import { shouldCallPush, shouldPush } from "./pushfold";
+import { playerRange, rangeEquity } from "./range";
 import { NO_READS, type Reads } from "./tendencies";
 
 /** What a decision was based on. Null where it played no part. */
@@ -15,8 +15,9 @@ export type Basis = {
   effectiveBb: number;
   /** Preflop: points for the hole cards. */
   score: number | null;
-  /** Postflop: estimated chance of winning, and what the CPU made of it after chance and reads. */
+  /** Chance of winning against the hands the player is likely to hold (preflop: only when facing a raise). */
   equity: number | null;
+  /** Postflop: what the CPU made of the equity after chance and reads. */
   strength: number | null;
   /** Postflop, facing a bet: the strength used for calling. */
   callStrength: number | null;
@@ -116,36 +117,44 @@ function preflop(game: Game, legal: Legal, a: Card, b: Card, reads: Reads, { val
     return { action: fallback(legal), reason: "ほかに選べる行動がない" };
   }
 
-  const potOdds = toCall / Math.max(1, game.potShown() + toCall);
+  const equity = rangeEquity([a, b], [], playerRange(game, values.range, reads), values.postflop.trials);
+  basis.equity = equity;
+  // An all-in is judged by the price alone; otherwise later bets make a hand worth more or less than its equity.
+  const margin = facingAllIn ? 0 : inPosition ? rule.callMarginButton : rule.callMarginBigBlind;
+  const goodCall = equity + margin >= basis.requiredEquity!;
   // Against someone who gives up too often, sometimes re-raise hands that would otherwise fold.
   if (
     legal.minTo != null &&
+    !goodCall &&
     score < rule.bluffBelowScore &&
     game.currentBet <= rule.bluffMaxBetBb * game.bb &&
     Math.random() < clamp(reads.foldPreflop * rule.bluffPerRead, 0, rule.bluffMaxChance)
   ) {
     return raiseTo(legal, Math.min(stack, game.currentBet * rule.reraiseTimes), "相手がレイズに降りやすいため、ブラフで再レイズ");
   }
-  if (stack <= rule.shoveMaxBb * game.bb && score >= rule.shoveScore && legal.minTo != null) {
+  if (stack <= rule.shoveMaxBb * game.bb && score >= rule.shoveScore && equity >= rule.reraiseEquity && legal.minTo != null) {
     return raiseTo(legal, stack, "スタックが浅く、点数が高い手なのでオールイン");
   }
-  const reraise = Math.min(stack, game.currentBet * rule.reraiseTimes);
-  if (score >= rule.reraiseScore) return raiseTo(legal, Math.max(legal.minTo ?? stack, reraise), "必ず再レイズする点数の手");
-  if (score >= rule.mixedReraiseScore && Math.random() < rule.mixedReraiseChance) {
-    return raiseTo(legal, reraise, "一定の確率で再レイズする点数の手");
+  if (legal.minTo != null && equity >= rule.reraiseEquity) {
+    const to = game.currentBet * rule.reraiseTimes;
+    // A re-raise of most of the stack might as well be all of it.
+    const reraise = to >= stack * 0.45 ? stack : to;
+    if (score >= rule.reraiseScore) return raiseTo(legal, reraise, "必ず再レイズする点数の手で、相手の範囲にも有利");
+    if (score >= rule.mixedReraiseScore && Math.random() < rule.mixedReraiseChance) {
+      return raiseTo(legal, reraise, "一定の確率で再レイズする点数の手で、相手の範囲にも有利");
+    }
   }
-  if (toCall > 0 && score >= rule.callScore && toCall <= rule.callMaxBb * game.bb) return call("コールする点数の手で、必要な額も大きくない");
-  if (toCall > 0 && score + (inPosition ? rule.looseCallButtonBonus : 0) >= rule.looseCallScore && potOdds <= rule.looseCallMaxOdds) {
-    return call("中程度の手で、必要勝率が低い");
-  }
-  if (legal.fold && score < rule.foldBelowScore) return fold("レイズに対して点数が足りない手");
-  return { action: fallback(legal), reason: "必要な額は大きいが、降りるには点数が高い手" };
+  if (goodCall) return call("相手の手札の範囲に対する勝率が、必要勝率に見合う");
+  const reason = "相手の手札の範囲に対する勝率が、必要勝率に足りない";
+  return legal.fold ? fold(reason) : { action: fallback(legal), reason };
 }
+
+const pick = (options: number[]) => options[Math.floor(Math.random() * options.length)]!;
 
 function postflop(game: Game, legal: Legal, reads: Reads, { values }: CpuStyle, basis: Basis): Choice {
   const rule = values.postflop;
   const adapt = values.adapt;
-  const equity = estimateEquity(game.seats[1].hole, game.board, rule.trials);
+  const equity = rangeEquity(game.seats[1].hole, game.board, playerRange(game, values.range, reads), rule.trials);
   // Once the pot has grown, someone who folds a lot is only still here with a real hand.
   const earlyPot = game.potShown() <= rule.earlyPotBb * game.bb;
   const caution = earlyPot ? 0 : Math.max(0, reads.foldPostflop) * adapt.caution;
@@ -167,11 +176,17 @@ function postflop(game: Game, legal: Legal, reads: Reads, { values }: CpuStyle, 
     const raiseStrength = Math.min(strength, callStrength);
     const odds = toCall / (pot + toCall);
     if (toCall >= stack) {
-      if (callStrength + rule.allInCallMargin >= odds || callStrength >= rule.allInCallStrength) return call("残り全額のコールに見合う強さ");
+      if (callStrength + rule.allInCallMargin >= odds) return call("残り全額のコールに見合う強さ");
       const reason = "残り全額のコールには強さが足りない";
       return legal.fold ? fold(reason) : call(reason);
     }
-    if (raiseStrength >= rule.allInStrength) return raiseTo(legal, committed, "非常に強いためオールイン");
+    if (raiseStrength >= rule.allInStrength) {
+      const to = potTarget(game, rule.raisePot);
+      // Moving in with a deep stack would only chase away the hands that can still pay.
+      return to >= committed * 0.45
+        ? raiseTo(legal, committed, "非常に強く、残りスタックも少ないためオールイン")
+        : raiseTo(legal, to, "非常に強いためレイズ");
+    }
     if (raiseStrength >= rule.raiseStrength && Math.random() < rule.raiseChance) {
       return raiseTo(legal, potTarget(game, rule.raisePot), "強いためレイズ");
     }
@@ -190,12 +205,13 @@ function postflop(game: Game, legal: Legal, reads: Reads, { values }: CpuStyle, 
 
   if (legal.minTo == null) return check("これ以上ベットできない");
   if (strength >= rule.bigBetStrength) {
+    if (game.street !== "river" && Math.random() < rule.slowPlayChance) return check("非常に強いが、弱く見せるためチェック");
     return stack < pot * rule.bigBetShovePots
       ? raiseTo(legal, committed, "非常に強く、残りスタックも少ないためオールイン")
-      : raiseTo(legal, potTarget(game, rule.bigBetPot * valueSize), "非常に強いため大きくベット");
+      : raiseTo(legal, potTarget(game, pick(rule.bigBetPots) * valueSize), "非常に強いため大きくベット");
   }
   if (strength >= rule.betStrength) {
-    return raiseTo(legal, potTarget(game, rule.betPots[Math.random() < 0.5 ? 0 : 1]! * valueSize), "強いためベット");
+    return raiseTo(legal, potTarget(game, pick(rule.betPots) * valueSize), "強いためベット");
   }
   if (strength >= rule.smallBetStrength && Math.random() < (inPosition ? rule.smallBetChanceButton : rule.smallBetChanceBigBlind)) {
     return raiseTo(legal, potTarget(game, rule.smallBetPot), "やや有利なため小さくベット");
@@ -210,7 +226,7 @@ function postflop(game: Game, legal: Legal, reads: Reads, { values }: CpuStyle, 
         rule.bluffMaxChance,
       )
   ) {
-    return raiseTo(legal, potTarget(game, rule.bluffPot), "弱いため、ブラフでベット");
+    return raiseTo(legal, potTarget(game, pick(rule.bluffPots)), "弱いため、ブラフでベット");
   }
   return check("ベットを選ばず、チェック");
 }

@@ -1,4 +1,4 @@
-import { rankLabel, unseenCards, type Card } from "./cards";
+import { rankLabel, type Card } from "./cards";
 
 export type HandValue = { score: number; name: string };
 
@@ -112,26 +112,72 @@ export function rankBest(hand: Card[]): HandValue {
   return best!;
 }
 
-/** Win equity of hero hole cards vs one random opposing hand, using only cards the hero can see. */
-export function estimateEquity(hero: Card[], board: Card[], trials: number): number {
-  const needBoard = 5 - board.length;
-  const need = 2 + needBoard;
-  if (trials <= 0) return 0.5;
-  let total = 0;
-  const pool = unseenCards([...hero, ...board]);
-  for (let t = 0; t < trials; t++) {
-    for (let i = 0; i < need; i++) {
-      const j = i + Math.floor(Math.random() * (pool.length - i));
-      const tmp = pool[i]!;
-      pool[i] = pool[j]!;
-      pool[j] = tmp;
-    }
-    const opp = [pool[0]!, pool[1]!];
-    const fullBoard = board.concat(pool.slice(2, 2 + needBoard));
-    const heroScore = rankSeven([...hero, ...fullBoard]).score;
-    const oppScore = rankSeven([...opp, ...fullBoard]).score;
-    if (heroScore > oppScore) total += 1;
-    else if (heroScore === oppScore) total += 0.5;
+const highest = (ranks: number) => 31 - Math.clz32(ranks);
+
+/** High card of the best straight in a set of rank bits, or 0. */
+function straightIn(ranks: number): number {
+  if (ranks & (1 << 14)) ranks |= 2;
+  const run = ranks & (ranks >> 1) & (ranks >> 2) & (ranks >> 3) & (ranks >> 4);
+  return run ? highest(run) + 4 : 0;
+}
+
+function withKickers(ranks: number, count: number, value: number): number {
+  for (let i = 0; i < count; i++) {
+    const h = ranks ? highest(ranks) : 0;
+    value = value * 16 + h;
+    ranks &= ~(1 << h);
   }
-  return total / trials;
+  return value;
+}
+
+const suitRanks = new Int32Array(4);
+const suitCount = new Int32Array(4);
+
+/**
+ * The same score as rankSeven, many times faster, for judging thousands of hands per decision.
+ * Cards are numbered (rank - 2) * 4 + suit.
+ */
+export function strength(c0: number, c1: number, board: Int32Array): number {
+  suitRanks.fill(0);
+  suitCount.fill(0);
+  let one = 0;
+  let two = 0;
+  let three = 0;
+  let four = 0;
+  for (let i = 0; i < 7; i++) {
+    const id = i === 0 ? c0 : i === 1 ? c1 : board[i - 2]!;
+    const bit = 1 << ((id >> 2) + 2);
+    four |= three & bit;
+    three |= two & bit;
+    two |= one & bit;
+    one |= bit;
+    suitRanks[id & 3]! |= bit;
+    suitCount[id & 3]!++;
+  }
+  let flush = 0;
+  for (let s = 0; s < 4; s++) if (suitCount[s]! >= 5) flush = suitRanks[s]!;
+  if (flush) {
+    const h = straightIn(flush);
+    if (h) return (8 * 16 + h) * 65536;
+  }
+  if (four) return withKickers(one & ~(1 << highest(four)), 1, 7 * 16 + highest(four)) * 4096;
+  if (three) {
+    const h = highest(three);
+    const pair = two & ~(1 << h);
+    if (pair) return ((6 * 16 + h) * 16 + highest(pair)) * 4096;
+  }
+  if (flush) return withKickers(flush, 5, 5);
+  const h = straightIn(one);
+  if (h) return (4 * 16 + h) * 65536;
+  if (three) return withKickers(one & ~(1 << highest(three)), 2, 3 * 16 + highest(three)) * 256;
+  if (two) {
+    const p = highest(two);
+    const rest = two & ~(1 << p);
+    if (rest) {
+      const q = highest(rest);
+      return withKickers(one & ~(1 << p) & ~(1 << q), 1, (2 * 16 + p) * 16 + q) * 256;
+    }
+    return withKickers(one & ~(1 << p), 3, 16 + p) * 16;
+  }
+  return withKickers(one, 5, 0);
 }
