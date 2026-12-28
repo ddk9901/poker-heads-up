@@ -72,11 +72,12 @@ function handHtml(hand: HandRecord): string {
 }
 
 function matchHtml(match: MatchRecord, hands: HandRecord[], liveId: string | null): string {
+  const newestFirst = [...hands].sort((a, b) => b.number - a.number);
   return `
     <header><h2>ハンド履歴</h2><button type="button" data-back>一覧に戻る</button><button type="button" data-close>閉じる</button></header>
     <p>${dateText(match.startedAt)}・${resultHtml(match, liveId)}・${durationText(match.durationMs)}・${match.hands}ハンド<br />
       初期スタック ${match.startBb}BB・ブラインドアップ ${match.levelMinutes ? `${match.levelMinutes}分ごと` : "なし"}</p>
-    <div class="history-scroll history-hands">${hands.map(handHtml).join("")}</div>`;
+    <div class="history-scroll history-hands">${newestFirst.map(handHtml).join("")}</div>`;
 }
 
 export type HistoryDialog = { open: () => void; isOpen: () => boolean };

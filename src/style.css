@@ -175,9 +175,15 @@ main { padding: 12px 28px 28px; }
   font-size: 12px;
 }
 .stack { font-size: 22px; font-variant-numeric: tabular-nums; }
-.action-tag {
+.action {
   position: absolute;
-  left: 12px;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+}
+.cpu .action { top: calc(100% + 8px); left: 12px; align-items: flex-start; }
+.hero .action { bottom: calc(100% + 8px); right: 12px; flex-direction: row-reverse; align-items: flex-end; }
+.action-tag {
   padding: 4px 12px;
   border-radius: 999px;
   background: #1b120c;
@@ -186,8 +192,38 @@ main { padding: 12px 28px 28px; }
   font-variant-numeric: tabular-nums;
 }
 .action-tag.sized { color: var(--gold); font-size: 18px; font-weight: 650; }
-.cpu .action-tag { top: calc(100% + 8px); }
-.hero .action-tag { bottom: calc(100% + 8px); }
+.bet-chip {
+  --size: 64px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: var(--size);
+  height: var(--size);
+}
+.bet-chip::before {
+  content: "";
+  position: absolute;
+  left: calc(50% - var(--size) / 2);
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #b3323e 0 52%, #f7f3ea 53% 57%, transparent 58%),
+    repeating-conic-gradient(from -15deg, #f7f3ea 0 30deg, #b3323e 30deg 60deg);
+  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.5);
+}
+.bet-chip span {
+  position: relative;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f7f3ea;
+  color: #1b1b1b;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 
 .dealer-slot {
   position: absolute;
@@ -253,6 +289,22 @@ main { padding: 12px 28px 28px; }
 .banner.bad strong { color: #f0b4b4; }
 
 .dock { margin-top: 16px; }
+.turn-clock {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+/* Keep its space, so the controls do not jump between turns. */
+.turn-clock[hidden] { visibility: hidden; }
+.turn-clock span { min-width: 5em; }
+.turn-clock i { flex: 1; max-width: 420px; height: 6px; border-radius: 3px; background: #3a2b23; overflow: hidden; }
+.turn-clock b { display: block; height: 100%; background: var(--gold); transition: width 250ms linear; }
+.turn-clock.urgent { color: #f0b4b4; font-weight: 650; }
+.turn-clock.urgent b { background: #d9535f; }
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -279,6 +331,11 @@ button.danger { background: var(--danger); }
 .presets button { padding: 6px 10px; background: #2a211c; }
 
 input[type="range"] { width: 100%; accent-color: var(--gold); }
+.slider input { display: block; margin: 0; }
+/* Inset by half the thumb, whose center does not reach the ends of the slider. */
+.marks { position: relative; height: 24px; margin: 0 8px; color: var(--muted); font-size: 12px; }
+.marks span { position: absolute; top: 0; transform: translateX(-50%); line-height: 1.3; white-space: nowrap; }
+.marks span::before { content: ""; display: block; width: 2px; height: 7px; margin: 0 auto 1px; background: var(--gold); }
 
 aside {
   position: sticky;
@@ -409,7 +466,8 @@ aside {
   .card { width: 48px; height: 68px; }
   .cpu .dealer-slot { top: auto; bottom: -18px; left: auto; right: -8px; }
   .hero .dealer-slot { top: -18px; right: auto; left: -8px; }
-  .hero .action-tag { left: 36px; }
+  .bet-chip { --size: 48px; }
+  .bet-chip span { font-size: 14px; }
   .action-tag.sized { font-size: 15px; }
   .history { padding: 14px; }
   .history header { align-items: center; }

@@ -265,6 +265,11 @@ export class Game {
     else this.toAct = next;
   }
 
+  /** Add a remark to the log, such as why an action was taken for the player. */
+  note(line: string): void {
+    this.pushLog(line);
+  }
+
   potShown(): number {
     return this.pot + this.seats[0].bet + this.seats[1].bet;
   }

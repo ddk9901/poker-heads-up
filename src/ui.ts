@@ -1,3 +1,4 @@
+import { betScale, fractionTo, fromPosition, SCALE_MAX, toPosition } from "./bet-scale";
 import { DEFAULT_LEVEL_MINUTES, LEVELS, levelAt } from "./blinds";
 import { amountText, bbText, cardText, chipText, isRed, type Card } from "./cards";
 import { chartHtml, handAt, plotHtml } from "./chart";
@@ -20,6 +21,10 @@ const STREET: Record<string, string> = {
 };
 
 const DEALER_MOVE_MS = 650;
+const BET_PUSH_MS = 450;
+/** The player checks, or folds when facing a bet, once this much time passes without an action. */
+const TURN_LIMIT_MS = 30_000;
+const TURN_WARN_MS = 10_000;
 /** A finished hand's result is held, then faded out; the next hand is dealt once it is gone. */
 const FOLD_HOLD_MS = 1200;
 const SHOWDOWN_HOLD_MS = 3200;
@@ -56,14 +61,20 @@ export function mount(root: Element): void {
     });
   };
   let busy = false;
+  /** Time spent on the player's current decision. Stops together with the blind clock. */
+  let turnMs = 0;
   let thinking = false;
   let sliderValue = 4;
   /** Bumped on every new match so async work from an abandoned match can stop itself. */
   let matchId = 0;
   /** When the dealer button last changed sides (performance.now), or null if it should not animate. */
   let dealerMovedAt: number | null = null;
+  /** The latest bet or raise, and when it was made (performance.now). */
+  let betPushed: { seat: SeatIndex; at: number } | null = null;
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const heroToAct = () => !busy && game.phase === "betting" && game.toAct === 0;
 
   const matchLive = () => game.phase === "betting" || game.phase === "between" || game.phase === "hand_over";
 
@@ -76,8 +87,7 @@ export function mount(root: Element): void {
   );
 
   const render = () => {
-    const heroTurn = !busy && game.phase === "betting" && game.toAct === 0;
-    const legal = heroTurn ? game.legal(0) : null;
+    const legal = heroToAct() ? game.legal(0) : null;
     if (legal?.minTo != null) {
       if (sliderValue < legal.minTo || sliderValue > (legal.maxTo ?? legal.minTo)) sliderValue = legal.minTo;
     }
@@ -126,6 +136,7 @@ export function mount(root: Element): void {
             ${bannerHtml(game)}
           </section>
           <section class="dock">
+            <div class="turn-clock" id="turn-clock" role="timer" ${legal ? "" : "hidden"}><span></span><i><b></b></i></div>
             ${controlsHtml(game, legal, sliderValue)}
             <p class="hint">${hint(game, legal)}</p>
           </section>
@@ -146,11 +157,24 @@ export function mount(root: Element): void {
       </div>
     `;
     bind();
+    updateTurnClock();
     animateDealer();
+    animateBet();
     const rows = document.querySelector(".chart-rows");
     if (rows) rows.scrollTop = tableScroll;
     const log = document.querySelector("#log");
     if (log) log.scrollTop = log.scrollHeight;
+  };
+
+  const updateTurnClock = () => {
+    const clock = document.querySelector("#turn-clock");
+    const label = clock?.querySelector("span");
+    const bar = clock?.querySelector("b");
+    if (!clock || !label || !bar) return;
+    const left = Math.max(0, TURN_LIMIT_MS - turnMs);
+    clock.classList.toggle("urgent", left <= TURN_WARN_MS);
+    label.textContent = `残り ${Math.ceil(left / 1000)}秒`;
+    bar.style.width = `${(left / TURN_LIMIT_MS) * 100}%`;
   };
 
   const nextBlindText = (): string => {
@@ -180,10 +204,38 @@ export function mount(root: Element): void {
     animation.currentTime = elapsed;
   };
 
+  /** Push the chip from the bettor's stack to in front of the seat. Resumes mid-way like the dealer button. */
+  const animateBet = () => {
+    if (betPushed === null) return;
+    const elapsed = performance.now() - betPushed.at;
+    const seat = document.querySelector(betPushed.seat === 0 ? ".seat.hero" : ".seat.cpu");
+    const chip = seat?.querySelector(".bet-chip");
+    const from = seat?.querySelector(".stack");
+    if (!chip || !from || elapsed >= BET_PUSH_MS) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const a = from.getBoundingClientRect();
+    const b = chip.getBoundingClientRect();
+    const dx = a.left + a.width / 2 - (b.left + b.width / 2);
+    const dy = a.top + a.height / 2 - (b.top + b.height / 2);
+    const animation = chip.animate(
+      [
+        { transform: `translate(${dx}px, ${dy}px) scale(0.6)`, opacity: 0 },
+        { opacity: 1, offset: 0.2 },
+        { transform: "none", opacity: 1 },
+      ],
+      { duration: BET_PUSH_MS, easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" },
+    );
+    animation.currentTime = elapsed;
+  };
+
   const setRaise = (to: number) => {
     sliderValue = to;
     const slider = document.querySelector<HTMLInputElement>("#slider");
-    if (slider) slider.value = String(to);
+    const { minTo, maxTo } = game.legal(0);
+    if (slider && minTo != null && maxTo != null) {
+      slider.value = String(toPosition(betScale(game, minTo, maxTo), to));
+      slider.setAttribute("aria-valuetext", amountText(to, game.bb));
+    }
     const label = document.querySelector("#aggressive");
     if (label) label.textContent = raiseLabel(game, to);
   };
@@ -237,7 +289,7 @@ export function mount(root: Element): void {
     document.querySelector("#slider")?.addEventListener("input", (event) => {
       const legal = game.legal(0);
       if (legal.minTo == null || legal.maxTo == null) return;
-      setRaise(snapTo(game, Number((event.target as HTMLInputElement).value), legal.minTo, legal.maxTo));
+      setRaise(fromPosition(betScale(game, legal.minTo, legal.maxTo), Number((event.target as HTMLInputElement).value)));
     });
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-size]")) {
       button.addEventListener("click", (event) => {
@@ -251,16 +303,16 @@ export function mount(root: Element): void {
   };
 
   const act = async (action: PlayerAction) => {
-    if (busy || game.phase !== "betting" || game.toAct !== 0) return;
+    if (!heroToAct()) return;
     const seen = observe(game, action);
     game.act(0, action);
+    if (action.kind === "raiseTo") betPushed = { seat: 0, at: performance.now() };
     handTendencies = addTendencies(handTendencies, seen);
     await advance();
   };
 
   const dealHand = () => {
     game.startHand(undefined, levelAt(elapsedMs, levelMinutes));
-    sliderValue = 0; // render() raises this to the minimum on the player's first turn
     dealerMovedAt = game.handNumber > 1 ? performance.now() : null;
   };
 
@@ -286,6 +338,8 @@ export function mount(root: Element): void {
     } finally {
       if (id === matchId) {
         busy = false;
+        turnMs = 0;
+        sliderValue = 0; // render() raises this to the minimum
         thinking = false;
         render();
       }
@@ -318,7 +372,9 @@ export function mount(root: Element): void {
         render();
         await sleep(520);
         if (id !== matchId) return;
-        game.act(1, cpuAction(game, adapt ? readsFrom(allTendencies()) : NO_READS));
+        const action = cpuAction(game, adapt ? readsFrom(allTendencies()) : NO_READS);
+        game.act(1, action);
+        if (action.kind === "raiseTo") betPushed = { seat: 1, at: performance.now() };
         thinking = false;
         continue;
       }
@@ -370,8 +426,13 @@ export function mount(root: Element): void {
   document.addEventListener("keydown", (event) => {
     if (history.isOpen() || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.target instanceof HTMLInputElement && !["range", "checkbox"].includes(event.target.type)) return;
-    if (busy || game.phase !== "betting" || game.toAct !== 0) return;
-    const key = event.key.toLowerCase();
+    if (!heroToAct()) return;
+    let key = event.key.toLowerCase();
+    // On the focused slider, up and down do the same as right and left.
+    if (event.target instanceof HTMLInputElement && event.target.type === "range") {
+      if (key === "arrowup") key = "arrowright";
+      if (key === "arrowdown") key = "arrowleft";
+    }
     if (key === "f") {
       event.preventDefault();
       if (game.legal(0).fold) void act({ kind: "fold" });
@@ -399,8 +460,17 @@ export function mount(root: Element): void {
   setInterval(() => {
     const now = performance.now();
     // Cap the step so time spent asleep or in a throttled background tab is not counted.
-    if (matchLive() && !document.hidden && !history.isOpen()) elapsedMs += Math.min(1000, now - lastTick);
+    const step = document.hidden || history.isOpen() ? 0 : Math.min(1000, now - lastTick);
     lastTick = now;
+    if (matchLive()) elapsedMs += step;
+    if (heroToAct()) {
+      turnMs += step;
+      updateTurnClock();
+      if (turnMs >= TURN_LIMIT_MS) {
+        game.note("あなた: 時間切れ");
+        void act({ kind: game.legal(0).check ? "check" : "fold" });
+      }
+    }
     const next = document.querySelector("#next-blind");
     const text = nextBlindText();
     if (next && next.textContent !== text) next.textContent = text;
@@ -424,12 +494,6 @@ export function mount(root: Element): void {
 function blindText(level: number): string {
   const sb = LEVELS[level]!;
   return `${chipText(sb)} / ${chipText(sb * 2)}`;
-}
-
-/** Snap a slider position to half-big-blind steps from the minimum, keeping all-in reachable. */
-function snapTo(game: Game, value: number, minTo: number, maxTo: number): number {
-  if (value >= maxTo - game.sb / 2) return maxTo;
-  return Math.min(maxTo, minTo + Math.round((value - minTo) / game.sb) * game.sb);
 }
 
 function readStack(): number {
@@ -492,7 +556,10 @@ function seatHtml(game: Game, index: SeatIndex, thinking: boolean): string {
   return `
     <div class="seat ${you ? "hero" : "cpu"} ${won ? "won" : ""} ${folded ? "folded" : ""} ${thinking && !you ? "thinking" : ""}">
       <div class="holes">${holes}</div>
-      ${seat.lastAction ? `<div class="action-tag ${/\d/.test(seat.lastAction) ? "sized" : ""}">${seat.lastAction}</div>` : ""}
+      <div class="action">
+        ${betChipHtml(game, index)}
+        ${seat.lastAction ? `<div class="action-tag ${/\d/.test(seat.lastAction) ? "sized" : ""}">${seat.lastAction}</div>` : ""}
+      </div>
       <div class="dealer-slot">${game.phase !== "idle" && game.button === index ? `<div class="dealer" role="img" aria-label="ディーラーボタン">D</div>` : ""}</div>
       <div class="meta">
         <div class="who">
@@ -505,6 +572,15 @@ function seatHtml(game: Game, index: SeatIndex, thinking: boolean): string {
       </div>
     </div>
   `;
+}
+
+/** A chip showing the total bet, while the seat's latest action this street is a bet or raise. */
+function betChipHtml(game: Game, index: SeatIndex): string {
+  // lastAction is cleared on each new street, handActions only on each new hand.
+  if (!game.seats[index].lastAction) return "";
+  const last = game.handActions.filter((action) => action.seat === index).pop();
+  if (last?.kind !== "raiseTo") return "";
+  return `<div class="bet-chip" aria-hidden="true"><span>${chipText(last.to)}</span></div>`;
 }
 
 function holeHtml(game: Game, index: SeatIndex): string {
@@ -547,14 +623,18 @@ function controlsHtml(game: Game, legal: ReturnType<Game["legal"]> | null, slide
     : legal.call > 0
       ? `${allInCall ? "オールイン" : "コール"} ${amountText(legal.call, game.bb)}`
       : "";
+  const scale = legal.minTo == null || legal.maxTo == null ? null : betScale(game, legal.minTo, legal.maxTo);
   const raise =
-    legal.minTo == null || legal.maxTo == null
+    scale === null
       ? ""
       : `
         <div class="raise">
-          <input id="slider" type="range" min="${legal.minTo}" max="${legal.maxTo}" step="1" value="${sliderValue}" ${legal.minTo === legal.maxTo ? "disabled" : ""} />
+          <div class="slider">
+            <input id="slider" type="range" min="0" max="${SCALE_MAX}" step="any" value="${toPosition(scale, sliderValue)}" aria-label="ベット額" aria-valuetext="${amountText(sliderValue, game.bb)}" ${scale.minTo === scale.maxTo ? "disabled" : ""} />
+            <div class="marks" aria-hidden="true">${scale.marks.map((m) => `<span style="left: ${(toPosition(scale, m.to) / SCALE_MAX) * 100}%">${m.label}</span>`).join("")}</div>
+          </div>
           <div class="presets">
-            <button type="button" data-size="min">最小</button>
+            <button type="button" data-size="third">1/3</button>
             <button type="button" data-size="half">1/2</button>
             <button type="button" data-size="two">2/3</button>
             <button type="button" data-size="pot">ポット</button>
@@ -579,13 +659,7 @@ function raiseLabel(game: Game, to: number): string {
 }
 
 function presetTo(game: Game, kind: string, minTo: number, maxTo: number): number {
-  if (kind === "min") return minTo;
   if (kind === "all") return maxTo;
-  const fraction = kind === "half" ? 0.5 : kind === "two" ? 2 / 3 : 1;
-  const call = Math.max(0, game.currentBet - game.seats[0].bet);
-  const target =
-    game.currentBet === 0
-      ? Math.max(game.bb, Math.round(game.potShown() * fraction))
-      : game.currentBet + Math.max(game.minRaise, Math.round((game.potShown() + call) * fraction));
-  return Math.min(maxTo, Math.max(minTo, target));
+  const fraction = kind === "third" ? 1 / 3 : kind === "half" ? 0.5 : kind === "two" ? 2 / 3 : 1;
+  return Math.min(maxTo, Math.max(minTo, fractionTo(game, fraction)));
 }
