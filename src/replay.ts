@@ -44,14 +44,26 @@ export function observeHands(hands: HandRecord[]): Tendencies {
 const AMOUNT = "([\\d,]+)（([\\d.]+BB)）";
 const chipsOf = (shown: string) => Number(shown.replace(/,/g, "")) / 50;
 
+/**
+ * The small blind of a logged hand. A hand that raised the blinds names them. Otherwise every amount,
+ * shown in chips and in big blinds, has to fit. Several levels can fit when a blind put someone all-in
+ * for a sliver of it (100 is 0.1BB at two levels); the lowest is used then. Such a hand plays out the
+ * same at each of them, and is too short-stacked to count towards the tendencies.
+ */
+function blindFromLines(lines: string[]): number | undefined {
+  const raised = lines.map((line) => /^ブラインドアップ: ([\d,]+) \//.exec(line)).find(Boolean);
+  if (raised) return LEVELS.find((level) => level === chipsOf(raised[1]!));
+  const amounts = lines.flatMap((line) => [...line.matchAll(new RegExp(AMOUNT, "g"))]);
+  if (amounts.length === 0) return undefined;
+  return LEVELS.find((level) => amounts.every((m) => bbText(chipsOf(m[1]!), level * 2) === m[2]));
+}
+
 /** Recover the play from the log lines of hands recorded before `play` existed. */
 export function playFromLines(lines: string[]): HandPlay | null {
   const button = lines.includes("あなたがボタン（SB）") ? 0 : lines.includes("CPUがボタン（SB）") ? 1 : null;
   if (button === null) return null;
-  // Every amount is shown in chips and in big blinds; only the right blind level fits them all.
-  const amounts = lines.flatMap((line) => [...line.matchAll(new RegExp(AMOUNT, "g"))]);
-  const sb = LEVELS.find((level) => amounts.every((m) => bbText(chipsOf(m[1]!), level * 2) === m[2]));
-  if (amounts.length === 0 || sb === undefined) return null;
+  const sb = blindFromLines(lines);
+  if (sb === undefined) return null;
   const actions: HandAction[] = [];
   for (const line of lines) {
     const spoken = /^(あなた|CPU): (.*)$/.exec(line);

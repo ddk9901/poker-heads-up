@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LEVELS } from "./blinds";
+import { cards } from "./cards";
 import { cpuAction } from "./cpu";
 import { Game, type PlayerAction } from "./game";
 import { recordHand, type HandRecord, type MatchRecord } from "./match-record";
@@ -61,9 +62,45 @@ describe("replaying recorded hands", () => {
     for (const startBb of [5, 37, 200]) {
       for (const hand of play(12, startBb).hands) {
         // A split pot after a blind put someone all-in mentions no amount, so the blinds are unknown.
-        const known = hand.lines.some((line) => line.includes("BB）"));
-        expect(playFromLines(hand.lines)).toEqual(known ? hand.play : null);
+        const known = hand.lines.some((line) => line.includes("BB）") || line.startsWith("ブラインドアップ"));
+        const play = playFromLines(hand.lines);
+        // With this little at stake, the log can fit several blind levels.
+        const before = [hand.stacks[0] - hand.change, hand.stacks[1] + hand.change];
+        if (play && Math.min(...before) < hand.play!.sb / 4) {
+          expect({ ...play, sb: 0 }).toEqual({ ...hand.play, sb: 0 });
+          expect(observeHand({ ...hand, play })).toEqual(observeHand(hand));
+        } else {
+          expect(play).toEqual(known ? hand.play : null);
+        }
       }
+    }
+  });
+
+  it("copes with an all-in too small to tell the blinds from", () => {
+    const allInForOneChip = (short: 0 | 1, levelBefore: number) => {
+      const game = new Game();
+      game.level = levelBefore;
+      game.seats[short].stack = 1;
+      game.seats[1 - short]!.stack = 399;
+      game.history = [[game.seats[0].stack, game.seats[1].stack]];
+      game.startHand(cards("Ah 2c Kh 7d As Kd 2h 9c 3s").reverse(), 4);
+      while (game.phase === "betting" || game.phase === "between") {
+        if (game.phase === "between") game.dealNext();
+        else game.act(game.toAct!, { kind: "check" });
+      }
+      return recordHand(game, "m");
+    };
+    for (const short of [0, 1] as const) {
+      const unclear = allInForOneChip(short, 4);
+      const play = playFromLines(unclear.lines)!;
+      expect(unclear.lines.join()).toContain("100（0.1BB）");
+      expect(play).toEqual({ ...unclear.play, sb: 8 });
+      expect(observeHand({ ...unclear, play })).toEqual(emptyTendencies());
+      expect(observeHand(unclear)).toEqual(emptyTendencies());
+      // The same hand, but the first at its level: the log says which.
+      const raised = allInForOneChip(short, 3);
+      expect(raised.play!.sb).toBe(15);
+      expect(playFromLines(raised.lines)).toEqual(raised.play);
     }
   });
 
