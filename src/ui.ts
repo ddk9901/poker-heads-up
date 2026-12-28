@@ -3,13 +3,13 @@ import { DEFAULT_LEVEL_MINUTES, LEVELS, levelAt } from "./blinds";
 import { amountText, bbText, cardText, chipText, suitName, type Card } from "./cards";
 import { chartHtml, handAt, plotHtml } from "./chart";
 import { cpuDecision } from "./cpu";
-import { cpuStrategy } from "./cpu-rules";
+import { cpuStrategy, STANDARD_STYLE } from "./cpu-rules";
 import { rankBest } from "./eval";
 import { Game, type PlayerAction, type SeatIndex } from "./game";
 import { createHistoryDialog } from "./history-dialog";
 import { matchResult, newId, recordHand, recordThought, type Thought } from "./match-record";
 import { clearTendencies, loadTendencies, saveHand } from "./match-store";
-import { loadAdapt, saveAdapt } from "./profile";
+import { loadAdapt, loadStyle, saveAdapt, saveStyle } from "./profile";
 import { observeHand } from "./replay";
 import { addTendencies, emptyTendencies, NO_READS, observe, readsFrom } from "./tendencies";
 import { tendenciesHtml } from "./tendencies-panel";
@@ -54,6 +54,8 @@ export function mount(root: Element): void {
   let handTendencies = emptyTendencies();
   const allTendencies = () => addTendencies(tendencies, handTendencies);
   let adapt = true;
+  /** How the CPU plays: the standard way, or as in an imported file. */
+  let style = STANDARD_STYLE;
   let tendenciesOpen = false;
   /** False once the browser refuses to store the record; play continues from memory. */
   let profileSaved = true;
@@ -87,7 +89,15 @@ export function mount(root: Element): void {
       tendencies = await loadTendencies();
       render();
     },
-    () => cpuStrategy(allTendencies(), adapt),
+    {
+      strategy: () => cpuStrategy(allTendencies(), adapt, style),
+      settings: () => ({ style, adapt }),
+      apply: (settings) => {
+        ({ style, adapt } = settings);
+        persist(Promise.all([saveStyle(style), saveAdapt(adapt)]).then(() => undefined));
+        render();
+      },
+    },
   );
 
   const render = () => {
@@ -377,7 +387,7 @@ export function mount(root: Element): void {
         render();
         await sleep(520);
         if (id !== matchId) return;
-        const decision = cpuDecision(game, adapt ? readsFrom(allTendencies()) : NO_READS);
+        const decision = cpuDecision(game, adapt ? readsFrom(allTendencies()) : NO_READS, style);
         const { action } = decision;
         thoughts.push(recordThought(game, decision));
         game.act(1, action);
@@ -484,11 +494,12 @@ export function mount(root: Element): void {
   }, 250);
 
   render();
-  Promise.all([loadAdapt(), loadTendencies()]).then(
-    ([savedAdapt, savedTendencies]) => {
+  Promise.all([loadAdapt(), loadStyle(), loadTendencies()]).then(
+    ([savedAdapt, savedStyle, savedTendencies]) => {
       // Anything played while loading is already counted in memory.
       tendencies = addTendencies(savedTendencies, tendencies);
       adapt = savedAdapt;
+      style = savedStyle;
       render();
     },
     () => {

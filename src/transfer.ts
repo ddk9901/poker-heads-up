@@ -1,7 +1,8 @@
 import type { Card } from "./cards";
-import type { CpuStrategy } from "./cpu-rules";
+import { STANDARD_STYLE, type CpuStrategy, type CpuStyle } from "./cpu-rules";
 import type { HandAction } from "./game";
 import type { HandRecord, MatchRecord, Thinking, Thought } from "./match-record";
+import { HAND_NAMES, type PushFoldRange } from "./pushfold";
 import type { HandPlay } from "./replay";
 import { emptyTendencies, TENDENCY_KEYS, type Tendencies, type TendencyKey } from "./tendencies";
 
@@ -14,7 +15,7 @@ const FORMAT = 1;
 
 export class ImportError extends Error {}
 
-/** What to add about the CPU. Its strategy is there to be read; importing skips it. */
+/** What to add about the CPU. Importing its strategy makes the CPU play by it. */
 export type CpuParts = { decisions: boolean; strategy: CpuStrategy | null };
 
 export function exportText(data: PlayData, cpu: CpuParts, now = new Date()): string {
@@ -22,6 +23,10 @@ export function exportText(data: PlayData, cpu: CpuParts, now = new Date()): str
   const strategy = cpu.strategy ? { cpuStrategy: cpu.strategy } : {};
   return JSON.stringify({ app: APP, format: FORMAT, exportedAt: now.toISOString(), ...strategy, ...data, hands });
 }
+
+/** How the CPU should play from now on. */
+export type CpuSettings = { style: CpuStyle; adapt: boolean };
+export type ImportedData = PlayData & { cpu: CpuSettings | null };
 
 type Fields = Record<string, unknown>;
 
@@ -153,8 +158,57 @@ function readTendencies(value: unknown): Tendencies {
   return result;
 }
 
+/** One of the CPU's numbers, within limits that keep its play working and its decisions recordable. */
+function readRule(key: string, value: unknown): number {
+  if (key === "trials") return int(value, 1, 5000);
+  if (key === "noise" || key.includes("Chance")) return num(value, 0, 1);
+  if (/^\d+$/.test(key)) return num(value, 0, 40);
+  return num(value, -100, 100);
+}
+
+/** Read numbers laid out like `standard`. A setting the file does not have yet keeps its standard value. */
+function readLike<T>(standard: T, value: unknown, name = ""): T {
+  if (value === undefined) return standard;
+  if (typeof standard === "number") return readRule(name, value) as T;
+  if (Array.isArray(standard)) {
+    const items = list(value, standard.length, (item) => item);
+    check(items.length === standard.length);
+    return standard.map((item, i) => readLike(item, items[i], name)) as T;
+  }
+  const from = fields(value);
+  return Object.fromEntries(Object.entries(standard as Fields).map(([key, item]) => [key, readLike(item, from[key], key)])) as T;
+}
+
+function readRange(value: unknown): PushFoldRange {
+  const r = fields(value);
+  const hands = (names: unknown) => {
+    const wanted = new Set(text(names, /^[\w ]{0,1000}$/).split(" ").filter(Boolean));
+    const known = HAND_NAMES.filter((name) => wanted.has(name));
+    check(known.length === wanted.size);
+    return known.join(" ");
+  };
+  return { depthBb: num(r.depthBb, 0, 100_000), push: hands(r.push), call: hands(r.call) };
+}
+
+export function readStyle(value: unknown): CpuStyle {
+  const s = fields(value);
+  const pushFold = fields(s.pushFold);
+  const ranges = list(pushFold.ranges, 200, readRange);
+  check(ranges.length > 0);
+  return {
+    values: readLike(STANDARD_STYLE.values, fields(s.values)),
+    pushFold: { maxBb: num(pushFold.maxBb, 0, 100_000), ranges },
+  };
+}
+
+function readCpu(value: unknown): CpuSettings {
+  return { style: readStyle(value), adapt: oneOf(fields(fields(value).current).adapt, [true, false]) };
+}
+
+export const sameStyle = (a: CpuStyle, b: CpuStyle) => JSON.stringify(a) === JSON.stringify(b);
+
 /** Read an exported file. Throws ImportError, without having changed anything, if any part is wrong. */
-export function parseImport(source: string): PlayData {
+export function parseImport(source: string): ImportedData {
   let json: unknown;
   try {
     json = JSON.parse(source);
@@ -173,7 +227,7 @@ export function parseImport(source: string): PlayData {
   check(hands.every((h) => ids.has(h.matchId)));
   const baselines: Baselines = {};
   for (const [key, value] of Object.entries(fields(file.baselines))) baselines[id(key)] = readTendencies(value);
-  return { matches, hands, baselines };
+  return { matches, hands, baselines, cpu: file.cpuStrategy === undefined ? null : readCpu(file.cpuStrategy) };
 }
 
 export const handKey = (h: { matchId: string; number: number }) => `${h.matchId}/${h.number}`;

@@ -1,8 +1,8 @@
 import { cardText, chipText, type Card } from "./cards";
-import type { CpuStrategy } from "./cpu-rules";
+import { STANDARD_STYLE, type CpuStrategy } from "./cpu-rules";
 import { durationText, summarize, type HandRecord, type MatchRecord } from "./match-record";
 import { clearMatches, importData, loadAll } from "./match-store";
-import { exportText, ImportError, parseImport } from "./transfer";
+import { exportText, ImportError, parseImport, sameStyle, type CpuSettings } from "./transfer";
 
 const dateText = (ms: number) =>
   new Date(ms).toLocaleString("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -23,7 +23,21 @@ function resultHtml(match: MatchRecord, liveId: string | null): string {
 /** What the player chose to export about the CPU, besides the history and tendencies. */
 type ExportChoice = { decisions: boolean; strategy: boolean };
 
-function listHtml(matches: MatchRecord[], saved: boolean, liveId: string | null, message: string, choice: ExportChoice): string {
+/** How the CPU plays, as far as this dialog reads and changes it. */
+export type CpuControl = {
+  strategy: () => CpuStrategy;
+  settings: () => CpuSettings;
+  apply: (settings: CpuSettings) => void;
+};
+
+function listHtml(
+  matches: MatchRecord[],
+  saved: boolean,
+  liveId: string | null,
+  message: string,
+  choice: ExportChoice,
+  standardCpu: boolean,
+): string {
   const { wins, losses, winRate, averageMs } = summarize(matches);
   const totals =
     winRate === null || averageMs === null
@@ -52,10 +66,14 @@ function listHtml(matches: MatchRecord[], saved: boolean, liveId: string | null,
     <fieldset class="export-choice">
       <legend>書き出す内容（対戦履歴とプレイ傾向は常に含みます）</legend>
       <label><input type="checkbox" data-choice="decisions" ${choice.decisions ? "checked" : ""} /> CPUの1手ごとの判断（非公開だった手札も含む）</label>
-      <label><input type="checkbox" data-choice="strategy" ${choice.strategy ? "checked" : ""} /> CPUの打ち方のルールと現在の対策</label>
+      <label><input type="checkbox" data-choice="strategy" ${choice.strategy ? "checked" : ""} /> CPUの打ち方のルールと現在の対策（読み込むと、CPUがこのとおりに行動します）</label>
     </fieldset>
+    <div class="cpu-style">
+      <span>現在のCPUの打ち方: ${standardCpu ? "標準" : "読み込んだ打ち方"}</span>
+      ${standardCpu ? "" : `<button type="button" data-standard ${liveId ? "disabled" : ""}>標準に戻す</button>`}
+    </div>
     <footer>
-      <small>${saved ? "このブラウザの中だけに保存されます。" : "このブラウザでは保存できないため、ページを閉じると消えます。"}${liveId ? " 対戦中は読み込みと消去ができません。" : ""}</small>
+      <small>${saved ? "このブラウザの中だけに保存されます。" : "このブラウザでは保存できないため、ページを閉じると消えます。"}${liveId ? " 対戦中は、読み込み、消去、CPUの打ち方の変更ができません。" : ""}</small>
       <div class="history-actions">
         <button type="button" data-export>書き出す</button>
         <button type="button" data-import ${liveId ? "disabled" : ""}>読み込む</button>
@@ -111,15 +129,26 @@ async function exportFile(choice: ExportChoice, strategy: () => CpuStrategy): Pr
   return `書き出しました。${missing ? `CPUの判断が入っているのは、${hands.length}ハンド中${explained}ハンドです。残りは判断の記録がありません。` : ""}`;
 }
 
+/** Make the CPU play as in the file and say what changed. */
+function applyCpu(incoming: CpuSettings | null, cpu: CpuControl): string {
+  if (!incoming) return "CPUの打ち方はファイルに入っていないため、変わりません。";
+  const now = cpu.settings();
+  if (now.adapt === incoming.adapt && sameStyle(now.style, incoming.style)) return "CPUの打ち方は、すでにファイルと同じです。";
+  cpu.apply(incoming);
+  return `CPUの打ち方をファイルの内容に変更しました（傾向への対策は${incoming.adapt ? "オン" : "オフ"}）。`;
+}
+
 /** Import a file and say what happened. */
-async function importFile(file: File): Promise<string> {
+async function importFile(file: File, cpu: CpuControl): Promise<string> {
   try {
-    const added = await importData(parseImport(await file.text()));
-    if (added.hands.length + added.matches.length + Object.keys(added.baselines).length === 0) {
-      return "このファイルの記録は、すべて読み込み済みです。";
-    }
+    const incoming = parseImport(await file.text());
+    const added = await importData(incoming);
+    const nothingNew = added.hands.length + added.matches.length + Object.keys(added.baselines).length === 0;
     const matches = new Set(added.hands.map((h) => h.matchId)).size;
-    return `${matches}対戦・${added.hands.length}ハンドを追加し、プレイ傾向を計算し直しました。`;
+    const records = nothingNew
+      ? "このファイルの記録は、すべて読み込み済みです。"
+      : `${matches}対戦・${added.hands.length}ハンドを追加し、プレイ傾向を計算し直しました。`;
+    return records + applyCpu(incoming.cpu, cpu);
   } catch (error) {
     const reason = error instanceof ImportError ? error.message : "保存できませんでした。空き容量を確認してください。";
     return `読み込めませんでした。${reason}`;
@@ -130,7 +159,7 @@ async function importFile(file: File): Promise<string> {
 export function createHistoryDialog(
   liveMatchId: () => string | null,
   onChange: () => Promise<void>,
-  strategy: () => CpuStrategy,
+  cpu: CpuControl,
 ): HistoryDialog {
   const choice: ExportChoice = { decisions: true, strategy: true };
   const dialog = document.createElement("dialog");
@@ -140,7 +169,7 @@ export function createHistoryDialog(
 
   const showList = async (message = "") => {
     const { matches, hands, saved } = await loadAll();
-    dialog.innerHTML = listHtml(matches, saved, liveMatchId(), message, choice);
+    dialog.innerHTML = listHtml(matches, saved, liveMatchId(), message, choice, sameStyle(cpu.settings().style, STANDARD_STYLE));
     for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-match]")) {
       const match = matches.find((m) => m.id === button.dataset.match);
       if (match) button.addEventListener("click", () => showMatch(match, hands.filter((h) => h.matchId === match.id)));
@@ -152,8 +181,12 @@ export function createHistoryDialog(
       await showList();
     });
     dialog.querySelector("[data-export]")?.addEventListener("click", async () => {
-      await showList(await exportFile(choice, strategy));
+      await showList(await exportFile(choice, cpu.strategy));
       dialog.querySelector<HTMLElement>("[data-export]")?.focus();
+    });
+    dialog.querySelector("[data-standard]")?.addEventListener("click", async () => {
+      cpu.apply({ ...cpu.settings(), style: STANDARD_STYLE });
+      await showList("CPUの打ち方を標準に戻しました。");
     });
     for (const box of dialog.querySelectorAll<HTMLInputElement>("[data-choice]")) {
       box.addEventListener("change", () => (choice[box.dataset.choice as keyof ExportChoice] = box.checked));
@@ -163,7 +196,7 @@ export function createHistoryDialog(
     input?.addEventListener("change", async () => {
       const file = input.files?.[0];
       if (!file) return;
-      const message = await importFile(file);
+      const message = await importFile(file, cpu);
       await onChange();
       await showList(message);
     });

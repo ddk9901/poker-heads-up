@@ -1,8 +1,8 @@
 import type { Card } from "./cards";
-import { RULES } from "./cpu-rules";
+import { STANDARD_STYLE, type CpuStyle } from "./cpu-rules";
 import { estimateEquity } from "./eval";
 import type { Game, Legal, PlayerAction, Street } from "./game";
-import { PUSH_FOLD_MAX_BB, shouldCallPush, shouldPush } from "./pushfold";
+import { shouldCallPush, shouldPush } from "./pushfold";
 import { NO_READS, type Reads } from "./tendencies";
 
 /** What a decision was based on. Null where it played no part. */
@@ -29,10 +29,10 @@ export type Decision = { action: PlayerAction; reason: string; basis: Basis };
 
 type Choice = { action: PlayerAction; reason: string };
 
-export function chen(a: Card, b: Card): number {
+export function chen(a: Card, b: Card, { highCardScore } = STANDARD_STYLE.values): number {
   const high = Math.max(a.r, b.r);
   const low = Math.min(a.r, b.r);
-  let score = RULES.highCardScore[high] ?? 0;
+  let score = highCardScore[high] ?? 0;
   if (high === low) return Math.max(score * 2, 5);
   if (a.s === b.s) score += 2;
   const gap = high - low - 1;
@@ -74,9 +74,9 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function preflop(game: Game, legal: Legal, a: Card, b: Card, reads: Reads, basis: Basis): Choice {
-  const rule = RULES.preflop;
-  const score = chen(a, b);
+function preflop(game: Game, legal: Legal, a: Card, b: Card, reads: Reads, { values, pushFold }: CpuStyle, basis: Basis): Choice {
+  const rule = values.preflop;
+  const score = chen(a, b, values);
   basis.score = score;
   const inPosition = game.button === 1;
   const stack = game.seats[1].stack + game.seats[1].bet;
@@ -84,8 +84,8 @@ function preflop(game: Game, legal: Legal, a: Card, b: Card, reads: Reads, basis
   const toCall = legal.call;
   const { effectiveBb } = basis;
 
-  if (inPosition && !facingRaise && effectiveBb <= PUSH_FOLD_MAX_BB) {
-    if (!shouldPush(a, b, effectiveBb)) {
+  if (inPosition && !facingRaise && effectiveBb <= pushFold.maxBb) {
+    if (!shouldPush(a, b, effectiveBb, pushFold)) {
       const reason = "浅いスタックの表で、オールインしない手";
       return legal.fold ? fold(reason) : { action: fallback(legal), reason };
     }
@@ -93,7 +93,7 @@ function preflop(game: Game, legal: Legal, a: Card, b: Card, reads: Reads, basis
   }
   const facingAllIn = game.seats[0].allIn || toCall >= game.seats[1].stack;
   if (!inPosition && facingRaise && facingAllIn && game.seats[1].bet <= game.bb) {
-    return shouldCallPush(a, b, effectiveBb)
+    return shouldCallPush(a, b, effectiveBb, pushFold)
       ? call("オールインに対する表で、コールする手")
       : fold("オールインに対する表で、コールしない手");
   }
@@ -142,9 +142,9 @@ function preflop(game: Game, legal: Legal, a: Card, b: Card, reads: Reads, basis
   return { action: fallback(legal), reason: "必要な額は大きいが、降りるには点数が高い手" };
 }
 
-function postflop(game: Game, legal: Legal, reads: Reads, basis: Basis): Choice {
-  const rule = RULES.postflop;
-  const adapt = RULES.adapt;
+function postflop(game: Game, legal: Legal, reads: Reads, { values }: CpuStyle, basis: Basis): Choice {
+  const rule = values.postflop;
+  const adapt = values.adapt;
   const equity = estimateEquity(game.seats[1].hole, game.board, rule.trials);
   // Once the pot has grown, someone who folds a lot is only still here with a real hand.
   const earlyPot = game.potShown() <= rule.earlyPotBb * game.bb;
@@ -223,7 +223,7 @@ function isLegal(action: PlayerAction, legal: Legal): boolean {
 }
 
 /** `reads` shifts the CPU's play towards what beats this player; by default it plays its usual game. */
-export function cpuDecision(game: Game, reads: Reads = NO_READS): Decision {
+export function cpuDecision(game: Game, reads: Reads = NO_READS, style = STANDARD_STYLE): Decision {
   const legal = game.legal(1);
   const [player, cpu] = game.seats;
   const pot = game.potShown();
@@ -242,9 +242,12 @@ export function cpuDecision(game: Game, reads: Reads = NO_READS): Decision {
   const hole = cpu.hole;
   if (hole.length < 2) return { action: fallback(legal), reason: "手札がない", basis };
   const choice =
-    game.street === "preflop" ? preflop(game, legal, hole[0]!, hole[1]!, reads, basis) : postflop(game, legal, reads, basis);
+    game.street === "preflop"
+      ? preflop(game, legal, hole[0]!, hole[1]!, reads, style, basis)
+      : postflop(game, legal, reads, style, basis);
   if (isLegal(choice.action, legal)) return { ...choice, basis };
   return { action: fallback(legal), reason: `${choice.reason}（選べない行動のため変更）`, basis };
 }
 
-export const cpuAction = (game: Game, reads: Reads = NO_READS): PlayerAction => cpuDecision(game, reads).action;
+export const cpuAction = (game: Game, reads: Reads = NO_READS, style = STANDARD_STYLE): PlayerAction =>
+  cpuDecision(game, reads, style).action;

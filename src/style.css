@@ -420,6 +420,7 @@ aside {
 .history p.history-message { color: var(--gold); }
 .export-choice { display: grid; gap: 6px; margin: 0; padding: 8px 12px 10px; border: 1px solid #3a2c24; border-radius: 8px; font-size: 14px; }
 .export-choice legend { padding: 0 4px; color: var(--muted); font-size: 13px; }
+.cpu-style { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
 .history-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .history-scroll { overflow: auto; min-height: 0; }
 .history table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }

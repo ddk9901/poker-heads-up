@@ -1,8 +1,8 @@
-import { PUSH_FOLD_MAX_BB, pushFoldRanges } from "./pushfold";
+import { STANDARD_PUSH_FOLD, type PushFoldTable } from "./pushfold";
 import { adjustments, NO_READS, readsFrom, type Tendencies } from "./tendencies";
 
-/** Every number the CPU's play depends on. cpu.ts plays by these, and the export describes them. */
-export const RULES = {
+/** The numbers the CPU's play depends on, unless others have been imported. */
+const RULES = {
   /** Points for the higher card; a pair counts double. */
   highCardScore: { 14: 10, 13: 8, 12: 7, 11: 6, 10: 5, 9: 4.5, 8: 4, 7: 3.5, 6: 3, 5: 2.5, 4: 2, 3: 1.5, 2: 1 } as Record<number, number>,
   preflop: {
@@ -73,13 +73,17 @@ export const RULES = {
   },
 };
 
+/** Everything that decides how the CPU plays. cpu.ts plays by it, and it can be exported and imported. */
+export type CpuStyle = { values: typeof RULES; pushFold: PushFoldTable };
+export const STANDARD_STYLE: CpuStyle = { values: RULES, pushFold: STANDARD_PUSH_FOLD };
+
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 /** The rules in words, in the order the CPU checks them. */
-function describe() {
-  const p = RULES.preflop;
-  const f = RULES.postflop;
-  const a = RULES.adapt;
+function describe({ values, pushFold }: CpuStyle) {
+  const p = values.preflop;
+  const f = values.postflop;
+  const a = values.adapt;
   return {
     手札の点数: [
       "高い方のカードの点数（values.highCardScore）を基本にし、ペアは2倍（最低5点）にする",
@@ -87,7 +91,7 @@ function describe() {
       "間が1つ以下で、高い方がJ以下なら+1点",
     ],
     プリフロップ_浅いスタック: [
-      `短い方が${PUSH_FOLD_MAX_BB}BB以下のボタンでは、pushFoldの表に従ってオールインかフォールド`,
+      `短い方が${pushFold.maxBb}BB以下のボタンでは、pushFoldの表に従ってオールインかフォールド`,
       "ビッグブラインドで最初のオールインを受けたときも、pushFoldの表に従ってコールかフォールド（表より深いスタックでは、最も近い深さを使う）",
     ],
     プリフロップ_レイズを受けていないとき: [
@@ -128,12 +132,11 @@ function describe() {
 }
 
 /** How the CPU plays, and how it is currently adjusting to the player; for the exported file. */
-export function cpuStrategy(tendencies: Tendencies, adapt: boolean) {
+export function cpuStrategy(tendencies: Tendencies, adapt: boolean, style = STANDARD_STYLE) {
   const reads = adapt ? readsFrom(tendencies) : NO_READS;
   return {
-    rules: describe(),
-    values: RULES,
-    pushFold: { maxBb: PUSH_FOLD_MAX_BB, ranges: pushFoldRanges() },
+    rules: describe(style),
+    ...style,
     current: { adapt, tendencies, reads, adjustments: adjustments(reads) },
   };
 }
