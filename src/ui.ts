@@ -111,13 +111,14 @@ export function mount(root: Element): void {
       <div class="app">
         <header>
           <div>
-            <p class="eyebrow">No-Limit Hold'em · Heads-Up</p>
-            <h1>ノーリミット・ホールデム</h1>
+            <h1>No-Limit Hold'em · Heads-Up</h1>
           </div>
           <form class="setup" id="setup">
             <label>初期スタック
-              <input id="stack" type="number" min="1" max="100000" step="1" value="${stackBb}" ${locked} />
-              BB
+              <span class="with-unit">
+                <input id="stack" type="number" min="1" max="100000" step="1" value="${stackBb}" ${locked} />
+                BB
+              </span>
             </label>
             <label>ブラインドアップ
               <select id="level-minutes" ${locked}>
