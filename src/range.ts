@@ -165,13 +165,14 @@ export function playerRange(game: Game, standard: RangeRule, reads: Reads = NO_R
         ? raises === 0 ? (game.button === 0 ? rule.openShare : rule.raiseLimpShare) : rule.reraiseShare * 0.45 ** (raises - 1)
         : facing > 0 ? rule.raiseShare * 0.6 ** (raises - 1) : rule.betShare;
       const bluff = boardSize === 0 ? rule.preflopBluffChance : facing > 0 ? rule.raiseBluffChance : rule.betBluffChance;
-      const raising = (p: number, share: number) => bluff + (1 - bluff) * within(p, share, rule.softness * Math.min(1, share * 3));
+      const raising = (p: number, share: number, bluffs = bluff) => bluffs + (1 - bluffs) * within(p, share, rule.softness * Math.min(1, share * 3));
       if (action.kind === "raiseTo") {
         const size = boardSize === 0
           ? action.to / (raises === 0 ? game.bb * 2.5 : Math.max(...bets) * 3)
           : (action.to - bets[seat]! - facing) / (potNow + facing) / 0.6;
         const share = raiseShare * shrink(size, 1);
-        likely = (p) => raising(p, share);
+        const bluffs = bluff * Math.min(1, shrink(size, 1)) ** rule.bigBetDoubt;
+        likely = (p) => raising(p, share, bluffs);
       } else if (action.kind === "call") {
         // The better the price, the more hands go on.
         const odds = facing / (potNow + facing);

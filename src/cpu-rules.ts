@@ -27,6 +27,8 @@ const RULES = {
     raiseStrongChance: 0.65,
     /** How much a player who raises or bets more often than usual is expected to bluff more. */
     bluffPerRead: 1,
+    /** How quickly bluffs are ruled out as bets grow beyond a normal size; 0 expects as many at any size. */
+    bigBetDoubt: 2,
   },
   preflop: {
     openScore: 6,
@@ -119,7 +121,7 @@ function describe({ values, pushFold }: CpuStyle) {
       "相手の手札は見ずに、そのハンドで相手が取った行動から、各手札を持っている可能性を推定する（values.range）。勝率はすべてこの範囲に対して計算する",
       `プリフロップでは、レイズは上位${pct(r.openShare)}、再レイズは上位${pct(r.reraiseShare)}、レイズへのコールは上位${pct(r.callRaiseShare)}の手が中心と考える`,
       `フロップ以降では、ベットは範囲の上位${pct(r.betShare)}、レイズは上位${pct(r.raiseShare)}、コールは上位${pct(r.callShare)}の手が中心と考え、ベットには${pct(r.betBluffChance)}、レイズには${pct(r.raiseBluffChance)}の割合でブラフも見込む`,
-      "賭け額が大きいほど、範囲を狭く見積もる",
+      "賭け額が大きいほど、範囲を狭く、ブラフの割合も低く見積もる",
       `プレイ傾向への対策がオンなら、上の割合を相手の傾向の分だけ増減する（ブラフの割合は傾向 × ${r.bluffPerRead}）`,
     ],
     プリフロップ_浅いスタック: [
