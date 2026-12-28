@@ -3,6 +3,7 @@ export type Card = { r: number; s: number };
 const RANK_CHARS = "23456789TJQKA";
 const SUIT_CHARS = "shdc";
 const SUIT_SYMBOLS = ["♠", "♥", "♦", "♣"];
+const SUIT_NAMES = ["spade", "heart", "diamond", "club"];
 const RANK_LABELS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
 
 export function card(code: string): Card {
@@ -26,8 +27,8 @@ export function cardText(c: Card): string {
   return `${rankLabel(c.r)}${SUIT_SYMBOLS[c.s]}`;
 }
 
-export function isRed(c: Card): boolean {
-  return c.s === 1 || c.s === 2;
+export function suitName(c: Card): string {
+  return SUIT_NAMES[c.s] ?? "";
 }
 
 export function freshDeck(): Card[] {

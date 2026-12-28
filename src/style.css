@@ -147,7 +147,9 @@ main { padding: 12px 28px 28px; }
 
 .card b { font-size: 20px; line-height: 1; }
 .card i { font-style: normal; font-size: 22px; align-self: end; }
-.card.red { color: #c3272f; }
+.card.heart { color: #c3272f; }
+.card.diamond { color: #1f5fc4; }
+.card.club { color: #1a7f3c; }
 
 .card.back {
   background:

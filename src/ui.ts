@@ -1,6 +1,6 @@
 import { betScale, fractionTo, fromPosition, SCALE_MAX, toPosition } from "./bet-scale";
 import { DEFAULT_LEVEL_MINUTES, LEVELS, levelAt } from "./blinds";
-import { amountText, bbText, cardText, chipText, isRed, type Card } from "./cards";
+import { amountText, bbText, cardText, chipText, suitName, type Card } from "./cards";
 import { chartHtml, handAt, plotHtml } from "./chart";
 import { cpuAction } from "./cpu";
 import { rankBest } from "./eval";
@@ -600,7 +600,7 @@ function face(card: Card): string {
   const text = cardText(card);
   const suit = text.slice(-1);
   const rank = text.slice(0, -1);
-  return `<div class="card${isRed(card) ? " red" : ""}"><b>${rank}</b><i>${suit}</i></div>`;
+  return `<div class="card ${suitName(card)}"><b>${rank}</b><i>${suit}</i></div>`;
 }
 
 function madeHand(game: Game, index: SeatIndex): string {
