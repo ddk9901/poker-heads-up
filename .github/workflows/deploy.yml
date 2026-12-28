@@ -1,8 +1,10 @@
 name: Deploy to GitHub Pages
 
+# Publishing is paused, so this only runs by hand.
+# To publish on every push to main, uncomment the two lines below.
 on:
-  push:
-    branches: [main]
+  # push:
+  #   branches: [main]
   workflow_dispatch:
 
 permissions:

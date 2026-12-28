@@ -85,7 +85,7 @@ npm run dev
 
 公開の準備はできていますが、現在は中断しています。リポジトリが非公開の場合、GitHub の無料プランでは GitHub Pages を使えません。
 
-`main` にプッシュすると、GitHub Actions（`.github/workflows/deploy.yml`）がテストとビルドを行い、成功すれば GitHub Pages に公開します。初回だけ、リポジトリの「Settings → Pages」で「Source」を「GitHub Actions」にする必要があります。
+GitHub の「Actions」タブで「Deploy to GitHub Pages」を手動で実行すると、テストとビルドを行い、成功すれば GitHub Pages に公開します。中断中のため、プッシュしただけでは動きません。`main` へのプッシュで自動的に公開するには、`.github/workflows/deploy.yml` の `push` の2行のコメントを外します。初回だけ、リポジトリの「Settings → Pages」で「Source」を「GitHub Actions」にする必要があります。
 
 書き出した対戦履歴には手札が含まれるため、`_poker-history/` フォルダーは Git の対象外にしています。
 
