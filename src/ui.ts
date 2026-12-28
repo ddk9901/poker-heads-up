@@ -2,11 +2,12 @@ import { betScale, fractionTo, fromPosition, SCALE_MAX, toPosition } from "./bet
 import { DEFAULT_LEVEL_MINUTES, LEVELS, levelAt } from "./blinds";
 import { amountText, bbText, cardText, chipText, suitName, type Card } from "./cards";
 import { chartHtml, handAt, plotHtml } from "./chart";
-import { cpuAction } from "./cpu";
+import { cpuDecision } from "./cpu";
+import { cpuStrategy } from "./cpu-rules";
 import { rankBest } from "./eval";
 import { Game, type PlayerAction, type SeatIndex } from "./game";
 import { createHistoryDialog } from "./history-dialog";
-import { matchResult, newId, recordHand } from "./match-record";
+import { matchResult, newId, recordHand, recordThought, type Thought } from "./match-record";
 import { clearTendencies, loadTendencies, saveHand } from "./match-store";
 import { loadAdapt, saveAdapt } from "./profile";
 import { observeHand } from "./replay";
@@ -46,6 +47,8 @@ export function mount(root: Element): void {
   /** Identity of the current match in the history. */
   let match = { id: "", startedAt: 0 };
   let recordedHand = 0;
+  /** The CPU's decisions in the hand being played. */
+  let thoughts: Thought[] = [];
   /** From finished hands, and from the hand being played. */
   let tendencies = emptyTendencies();
   let handTendencies = emptyTendencies();
@@ -84,6 +87,7 @@ export function mount(root: Element): void {
       tendencies = await loadTendencies();
       render();
     },
+    () => cpuStrategy(allTendencies(), adapt),
   );
 
   const render = () => {
@@ -312,6 +316,7 @@ export function mount(root: Element): void {
   };
 
   const dealHand = () => {
+    thoughts = [];
     game.startHand(undefined, levelAt(elapsedMs, levelMinutes));
     dealerMovedAt = game.handNumber > 1 ? performance.now() : null;
   };
@@ -357,7 +362,7 @@ export function mount(root: Element): void {
       hands: game.handNumber,
       result: matchResult(game),
     };
-    const hand = recordHand(game, match.id);
+    const hand = recordHand(game, match.id, thoughts);
     tendencies = addTendencies(tendencies, observeHand(hand) ?? emptyTendencies());
     handTendencies = emptyTendencies();
     persist(saveHand(summary, hand));
@@ -372,7 +377,9 @@ export function mount(root: Element): void {
         render();
         await sleep(520);
         if (id !== matchId) return;
-        const action = cpuAction(game, adapt ? readsFrom(allTendencies()) : NO_READS);
+        const decision = cpuDecision(game, adapt ? readsFrom(allTendencies()) : NO_READS);
+        const { action } = decision;
+        thoughts.push(recordThought(game, decision));
         game.act(1, action);
         if (action.kind === "raiseTo") betPushed = { seat: 1, at: performance.now() };
         thinking = false;

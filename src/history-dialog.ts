@@ -1,4 +1,5 @@
 import { cardText, chipText, type Card } from "./cards";
+import type { CpuStrategy } from "./cpu-rules";
 import { durationText, summarize, type HandRecord, type MatchRecord } from "./match-record";
 import { clearMatches, importData, loadAll } from "./match-store";
 import { exportText, ImportError, parseImport } from "./transfer";
@@ -19,7 +20,10 @@ function resultHtml(match: MatchRecord, liveId: string | null): string {
   return match.id === liveId ? "対戦中" : "中断";
 }
 
-function listHtml(matches: MatchRecord[], saved: boolean, liveId: string | null, message: string): string {
+/** What the player chose to export about the CPU, besides the history and tendencies. */
+type ExportChoice = { decisions: boolean; strategy: boolean };
+
+function listHtml(matches: MatchRecord[], saved: boolean, liveId: string | null, message: string, choice: ExportChoice): string {
   const { wins, losses, winRate, averageMs } = summarize(matches);
   const totals =
     winRate === null || averageMs === null
@@ -45,6 +49,11 @@ function listHtml(matches: MatchRecord[], saved: boolean, liveId: string | null,
           </table></div>`
         : `<p>まだ記録がありません。1ハンド終わるごとに記録されます。</p>`
     }
+    <fieldset class="export-choice">
+      <legend>書き出す内容（対戦履歴とプレイ傾向は常に含みます）</legend>
+      <label><input type="checkbox" data-choice="decisions" ${choice.decisions ? "checked" : ""} /> CPUの1手ごとの判断（非公開だった手札も含む）</label>
+      <label><input type="checkbox" data-choice="strategy" ${choice.strategy ? "checked" : ""} /> CPUの打ち方のルールと現在の対策</label>
+    </fieldset>
     <footer>
       <small>${saved ? "このブラウザの中だけに保存されます。" : "このブラウザでは保存できないため、ページを閉じると消えます。"}${liveId ? " 対戦中は読み込みと消去ができません。" : ""}</small>
       <div class="history-actions">
@@ -90,11 +99,16 @@ function download(name: string, content: string): void {
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 }
 
-async function exportFile(): Promise<void> {
+/** Export a file and say what is in it. */
+async function exportFile(choice: ExportChoice, strategy: () => CpuStrategy): Promise<string> {
   const { matches, hands, baselines } = await loadAll();
   const now = new Date();
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
-  download(`poker-history-${day}.json`, exportText({ matches, hands, baselines }, now));
+  const cpu = { decisions: choice.decisions, strategy: choice.strategy ? strategy() : null };
+  download(`poker-history-${day}.json`, exportText({ matches, hands, baselines }, cpu, now));
+  const explained = hands.filter((h) => h.thinking).length;
+  const missing = choice.decisions && explained < hands.length;
+  return `書き出しました。${missing ? `CPUの判断が入っているのは、${hands.length}ハンド中${explained}ハンドです。残りは判断の記録がありません。` : ""}`;
 }
 
 /** Import a file and say what happened. */
@@ -113,7 +127,12 @@ async function importFile(file: File): Promise<string> {
 }
 
 /** Lives outside the game's root, whose content is replaced on every render. */
-export function createHistoryDialog(liveMatchId: () => string | null, onChange: () => Promise<void>): HistoryDialog {
+export function createHistoryDialog(
+  liveMatchId: () => string | null,
+  onChange: () => Promise<void>,
+  strategy: () => CpuStrategy,
+): HistoryDialog {
+  const choice: ExportChoice = { decisions: true, strategy: true };
   const dialog = document.createElement("dialog");
   dialog.className = "history";
   dialog.setAttribute("aria-label", "対戦履歴");
@@ -121,7 +140,7 @@ export function createHistoryDialog(liveMatchId: () => string | null, onChange: 
 
   const showList = async (message = "") => {
     const { matches, hands, saved } = await loadAll();
-    dialog.innerHTML = listHtml(matches, saved, liveMatchId(), message);
+    dialog.innerHTML = listHtml(matches, saved, liveMatchId(), message, choice);
     for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-match]")) {
       const match = matches.find((m) => m.id === button.dataset.match);
       if (match) button.addEventListener("click", () => showMatch(match, hands.filter((h) => h.matchId === match.id)));
@@ -132,7 +151,13 @@ export function createHistoryDialog(liveMatchId: () => string | null, onChange: 
       await onChange();
       await showList();
     });
-    dialog.querySelector("[data-export]")?.addEventListener("click", () => void exportFile());
+    dialog.querySelector("[data-export]")?.addEventListener("click", async () => {
+      await showList(await exportFile(choice, strategy));
+      dialog.querySelector<HTMLElement>("[data-export]")?.focus();
+    });
+    for (const box of dialog.querySelectorAll<HTMLInputElement>("[data-choice]")) {
+      box.addEventListener("change", () => (choice[box.dataset.choice as keyof ExportChoice] = box.checked));
+    }
     const input = dialog.querySelector<HTMLInputElement>("input[type=file]");
     dialog.querySelector("[data-import]")?.addEventListener("click", () => input?.click());
     input?.addEventListener("change", async () => {

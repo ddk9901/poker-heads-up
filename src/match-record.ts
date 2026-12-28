@@ -1,4 +1,5 @@
 import type { Card } from "./cards";
+import type { Basis, Decision } from "./cpu";
 import type { Game, Winner } from "./game";
 import type { HandPlay } from "./replay";
 
@@ -14,6 +15,11 @@ export type MatchRecord = {
   /** Null while being played, and for good if the match was abandoned. */
   result: "win" | "loss" | null;
 };
+
+/** Why the CPU did what it did; `at` is the position of the action in the hand's `play.actions`. */
+export type Thought = Basis & { at: number; reason: string };
+/** Only for the exported file: holds the CPU's cards even when they were never shown. */
+export type Thinking = { hole: Card[]; decisions: Thought[] };
 
 export type HandRecord = {
   matchId: string;
@@ -32,11 +38,38 @@ export type HandRecord = {
   play: HandPlay | null;
   /** Set when the player cleared their tendencies: shown in the history, but not counted. */
   ignored?: true;
+  /** Missing from hands played before this was recorded. */
+  thinking?: Thinking;
 };
 
 export const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-export function recordHand(game: Game, matchId: string): HandRecord {
+const round = (n: number) => Math.round(n * 1000) / 1000;
+const roundOrNull = (n: number | null) => (n === null ? null : round(n));
+
+/** Call before the action is applied to `game`. */
+export function recordThought(game: Game, { reason, basis }: Decision): Thought {
+  const { reads } = basis;
+  return {
+    at: game.handActions.length,
+    reason,
+    ...basis,
+    effectiveBb: round(basis.effectiveBb),
+    equity: roundOrNull(basis.equity),
+    strength: roundOrNull(basis.strength),
+    callStrength: roundOrNull(basis.callStrength),
+    requiredEquity: roundOrNull(basis.requiredEquity),
+    reads: {
+      enter: round(reads.enter),
+      openRaise: round(reads.openRaise),
+      foldPreflop: round(reads.foldPreflop),
+      bet: round(reads.bet),
+      foldPostflop: round(reads.foldPostflop),
+    },
+  };
+}
+
+export function recordHand(game: Game, matchId: string, decisions: Thought[] = []): HandRecord {
   const after = game.history[game.history.length - 1]!;
   const before = game.history[game.history.length - 2]!;
   return {
@@ -50,6 +83,7 @@ export function recordHand(game: Game, matchId: string): HandRecord {
     stacks: [after[0], after[1]],
     lines: game.handLog.slice(),
     play: { button: game.button, sb: game.sb, actions: game.handActions.slice() },
+    thinking: { hole: game.seats[1].hole.slice(), decisions: decisions.slice() },
   };
 }
 
