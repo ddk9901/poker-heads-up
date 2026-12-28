@@ -27,7 +27,7 @@ TypeScript と Vite で作られています。UIフレームワークやサー�
 
 ## ブラウザでプレイする
 
-まだ公開していません。公開後は <https://ddk9901.github.io/poker-heads-up/> で遊べるようになります。それまでは、次の「ローカルでプレイする」の手順を使ってください。
+<https://ddk9901.github.io/poker-heads-up/> を開くと、インストールなしで遊べます。
 
 対戦履歴とプレイ傾向は、遊ぶ人それぞれのブラウザに保存されます。ローカル版の記録を引き継ぐには、ローカル版の「対戦履歴」で「書き出す」、公開版で「読み込む」を使ってください。
 
@@ -90,9 +90,9 @@ npm run dev
 
 ## 公開
 
-公開の準備はできていますが、現在は中断しています。リポジトリが非公開の場合、GitHub の無料プランでは GitHub Pages を使えません。
+`main` にプッシュすると、GitHub Actions がテストとビルドを行い、成功すれば GitHub Pages に公開します。「Actions」タブの「Deploy to GitHub Pages」から手動でも実行できます。
 
-GitHub の「Actions」タブで「Deploy to GitHub Pages」を手動で実行すると、テストとビルドを行い、成功すれば GitHub Pages に公開します。中断中のため、プッシュしただけでは動きません。`main` へのプッシュで自動的に公開するには、`.github/workflows/deploy.yml` の `push` の2行のコメントを外します。初回だけ、リポジトリの「Settings → Pages」で「Source」を「GitHub Actions」にする必要があります。
+初回だけ、リポジトリの「Settings → Pages」で「Source」を「GitHub Actions」にする必要があります。GitHub の無料プランでは、リポジトリが公開（Public）でないと GitHub Pages を使えません。
 
 書き出した対戦履歴には手札が含まれるため、`_poker-history/` フォルダーは Git の対象外にしています。
 
