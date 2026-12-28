@@ -21,6 +21,8 @@ const STREET: Record<string, string> = {
   river: "リバー",
 };
 
+/** Pause before the CPU acts, so that its action can be followed. */
+const CPU_THINK_MS = 1000;
 const DEALER_MOVE_MS = 650;
 const BET_PUSH_MS = 450;
 /** The player checks, or folds when facing a bet, once this much time passes without an action. */
@@ -386,7 +388,7 @@ export function mount(root: Element): void {
       if (game.phase === "betting" && game.toAct === 1) {
         thinking = true;
         render();
-        await sleep(520);
+        await sleep(CPU_THINK_MS);
         if (id !== matchId) return;
         const decision = cpuDecision(game, adapt ? readsFrom(allTendencies()) : NO_READS, style);
         const { action } = decision;
