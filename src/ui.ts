@@ -292,7 +292,6 @@ export function mount(root: Element): void {
       if (!window.confirm("この対戦をやめて、開始前の画面に戻りますか？")) return;
       resetMatch();
       render();
-      document.querySelector<HTMLElement>("#setup .primary")?.focus();
     });
     document.querySelector("#fold")?.addEventListener("click", () => {
       void act({ kind: "fold" });
