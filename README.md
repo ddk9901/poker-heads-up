@@ -94,8 +94,6 @@ npm run dev
 
 初回だけ、リポジトリの「Settings → Pages」で「Source」を「GitHub Actions」にする必要があります。GitHub の無料プランでは、リポジトリが公開（Public）でないと GitHub Pages を使えません。
 
-書き出した対戦履歴には手札が含まれるため、`_poker-history/` フォルダーは Git の対象外にしています。
-
 ## 現時点での問題点
 
 現在把握している不具合はありません。次の制限があります。
