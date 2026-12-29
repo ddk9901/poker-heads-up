@@ -314,7 +314,7 @@ main { padding: 12px 28px 28px; }
   align-items: center;
   min-height: 64px;
 }
-.raise { display: grid; gap: 8px; min-width: min(420px, 100%); }
+.sizing { display: grid; gap: 8px; max-width: 420px; }
 .presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .hint { min-height: 1.4em; font-size: 14px; }
 
@@ -474,6 +474,12 @@ aside {
   .bet-chip { --size: 48px; }
   .bet-chip span { font-size: 14px; }
   .action-tag.sized { font-size: 15px; }
+  /* Keep the raise button beside the call button: long labels wrap inside the buttons instead. */
+  .actions { flex-wrap: nowrap; align-items: stretch; gap: 8px; }
+  .actions.idle { align-items: center; }
+  .actions button { padding: 10px 8px; word-break: keep-all; }
+  #fold { flex: none; }
+  .sizing { margin-top: 12px; }
   .history { padding: 14px; }
   .history header { align-items: center; }
   .history table { font-size: 13px; }

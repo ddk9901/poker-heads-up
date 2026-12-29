@@ -654,11 +654,11 @@ function controlsHtml(game: Game, legal: ReturnType<Game["legal"]> | null, slide
       ? `${allInCall ? "オールイン" : "コール"} ${amountText(legal.call, game.bb)}`
       : "";
   const scale = legal.minTo == null || legal.maxTo == null ? null : betScale(game, legal.minTo, legal.maxTo);
-  const raise =
+  const sizing =
     scale === null
       ? ""
       : `
-        <div class="raise">
+        <div class="sizing">
           <div class="slider">
             <input id="slider" type="range" min="0" max="${SCALE_MAX}" step="any" value="${toPosition(scale, sliderValue)}" aria-label="ベット額" aria-valuetext="${amountText(sliderValue, game.bb)}" ${scale.minTo === scale.maxTo ? "disabled" : ""} />
             <div class="marks" aria-hidden="true">${scale.marks.map((m) => `<span style="left: ${(toPosition(scale, m.to) / SCALE_MAX) * 100}%">${m.label}</span>`).join("")}</div>
@@ -670,14 +670,14 @@ function controlsHtml(game: Game, legal: ReturnType<Game["legal"]> | null, slide
             <button type="button" data-size="pot">ポット</button>
             <button type="button" data-size="all">オールイン</button>
           </div>
-          <button type="button" class="primary" id="aggressive">${raiseLabel(game, sliderValue)}</button>
         </div>`;
   return `
     <div class="actions">
       ${legal.fold ? `<button type="button" id="fold" class="danger">フォールド</button>` : ""}
       ${passive ? `<button type="button" id="passive" class="call">${passive}</button>` : ""}
-      ${raise}
+      ${scale ? `<button type="button" id="aggressive" class="primary">${raiseLabel(game, sliderValue)}</button>` : ""}
     </div>
+    ${sizing}
   `;
 }
 
