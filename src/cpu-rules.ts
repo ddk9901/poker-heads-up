@@ -38,7 +38,8 @@ const RULES = {
     openBbButton: 2.5,
     openBbBigBlind: 3,
     limpScore: 1,
-    limpChance: 0.5,
+    /** Chance to limp with fewer points than that. Such hands lose to any raise, so they are folded instead. */
+    limpChance: 0,
     bluffBelowScore: 8,
     bluffMaxBetBb: 5,
     bluffPerRead: 1.5,
@@ -131,7 +132,7 @@ function describe({ values, pushFold }: CpuStyle) {
     プリフロップ_レイズを受けていないとき: [
       `${p.openScore}点以上は必ずレイズ、${p.mixedOpenScore}点以上は${pct(p.mixedOpenChance)}でレイズ。それ以外も${pct(p.anyOpenChance)}でレイズ`,
       `レイズ額はボタンなら${p.openBbButton}BB、ビッグブラインドなら${p.openBbBigBlind}BB`,
-      `レイズしないとき、チェックできればチェック。できなければ${p.limpScore}点以上はコール、未満は${pct(p.limpChance)}でコール、残りはフォールド`,
+      `レイズしないとき、チェックできればチェック。できなければ${p.limpScore}点以上はコール、未満は${p.limpChance > 0 ? `${pct(p.limpChance)}でコール、残りはフォールド` : "フォールド"}`,
     ],
     プリフロップ_レイズを受けたとき: [
       `${p.bluffBelowScore}点未満でも、相手がレイズに降りやすければブラフで再レイズ（コールに見合わない手で、相手のベットが${p.bluffMaxBetBb}BB以下のとき。確率は foldPreflop × ${p.bluffPerRead}、上限${pct(p.bluffMaxChance)}）`,
