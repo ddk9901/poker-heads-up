@@ -72,7 +72,7 @@ export function mount(root: Element): void {
   let turnMs = 0;
   let thinking = false;
   let sliderValue = 4;
-  /** Bumped on every new match so async work from an abandoned match can stop itself. */
+  /** Bumped whenever a match starts or is abandoned so async work from an abandoned match can stop itself. */
   let matchId = 0;
   /** When the dealer button last changed sides (performance.now), or null if it should not animate. */
   let dealerMovedAt: number | null = null;
@@ -130,6 +130,7 @@ export function mount(root: Element): void {
             <button type="submit" class="primary" ${locked}>
               ${game.phase === "match_over" ? "新しい対戦" : "対戦開始"}
             </button>
+            <button type="button" id="resign" ${matchLive() ? "" : "disabled"}>最初から</button>
             <button type="button" id="open-history">対戦履歴</button>
           </form>
         </header>
@@ -167,7 +168,6 @@ export function mount(root: Element): void {
           ${tendenciesHtml(allTendencies(), adapt, profileSaved, tendenciesOpen)}
           <div class="log-head">
             <h2>アクション</h2>
-            <button type="button" id="resign" ${game.phase === "idle" ? "disabled" : ""}>最初から</button>
           </div>
           <ol id="log">${game.log.map((line) => `<li>${line}</li>`).join("")}</ol>
         </aside>
@@ -288,10 +288,11 @@ export function mount(root: Element): void {
       render();
     });
     document.querySelector("#resign")?.addEventListener("click", () => {
-      if (game.phase === "idle") return;
-      if (game.phase !== "match_over" && !window.confirm("この対戦を捨てて最初から始めますか？")) return;
-      stackBb = readStack();
-      startMatch();
+      if (!matchLive()) return;
+      if (!window.confirm("この対戦をやめて、開始前の画面に戻りますか？")) return;
+      resetMatch();
+      render();
+      document.querySelector<HTMLElement>("#setup .primary")?.focus();
     });
     document.querySelector("#fold")?.addEventListener("click", () => {
       void act({ kind: "fold" });
@@ -334,20 +335,29 @@ export function mount(root: Element): void {
     dealerMovedAt = game.handNumber > 1 ? performance.now() : null;
   };
 
-  const startMatch = () => {
+  /** Back to the state before a match. Bumping matchId stops any CPU turn or deal still pending. */
+  const resetMatch = () => {
     matchId += 1;
+    busy = false;
     thinking = false;
     elapsedMs = 0;
-    match = { id: newId(), startedAt: Date.now() };
+    turnMs = 0;
     recordedHand = 0;
     handTendencies = emptyTendencies();
     chartHover = null;
+    dealerMovedAt = null;
+    betPushed = null;
     game.startMatch(stackBb);
+  };
+
+  const startMatch = () => {
+    resetMatch();
+    match = { id: newId(), startedAt: Date.now() };
     dealHand();
     void advance();
   };
 
-  /** Run CPU turns and deals until the player must act, unless the match is restarted meanwhile. */
+  /** Run CPU turns and deals until the player must act, unless the match is abandoned meanwhile. */
   const advance = async () => {
     const id = matchId;
     busy = true;
